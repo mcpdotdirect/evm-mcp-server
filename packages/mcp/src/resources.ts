@@ -1,5 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { getSupportedNetworks } from "./chains.js";
+import { getSupportedNetworks } from "@mcpdotdirect/evm-core/chains";
 
 /**
  * Register EVM-related resources with the MCP server

@@ -1,7 +1,7 @@
 /**
- * Records a tool fixture from a live RPC for test/replay.test.ts.
+ * Records a tool fixture from a live RPC for packages/mcp/test/replay.test.ts.
  *
- *   bun scripts/record-fixture.ts <name> <tool> '<json args>' "<description>"
+ *   bun packages/mcp/scripts/record-fixture.ts <name> <tool> '<json args>' "<description>"
  *
  * Uses the chain's configured RPC unless RECORD_RPC_URL is set. The fixture stores requests,
  * responses and the tool output, with every endpoint URL replaced by a placeholder. Pin a block
@@ -9,13 +9,13 @@
  */
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setTransportProvider } from "../src/core/services/clients.js";
-import { connectToolsClient, resultText } from "../test/helpers.js";
-import { recordingProvider, TOOL_FIXTURE_DIR, type ToolFixture } from "../test/support/fixtures.js";
+import { setTransportProvider } from "@mcpdotdirect/evm-core/services/clients";
+import { connectToolsClient, resultText, TOOL_FIXTURE_DIR } from "../test/helpers.js";
+import { recordingProvider, type ToolFixture } from "@mcpdotdirect/evm-core/test/fixtures";
 
 const [name, tool, argsJson = "{}", description = ""] = process.argv.slice(2);
 if (!name || !tool) {
-  console.error("usage: bun scripts/record-fixture.ts <name> <tool> '<json args>' \"<description>\"");
+  console.error("usage: bun packages/mcp/scripts/record-fixture.ts <name> <tool> '<json args>' \"<description>\"");
   process.exit(2);
 }
 

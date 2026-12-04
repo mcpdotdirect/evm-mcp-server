@@ -1,18 +1,18 @@
 /**
- * Replays every recorded tool fixture in test/fixtures/tools and checks the tool still gives the
+ * Replays every recorded tool fixture in fixtures/tools and checks the tool still gives the
  * recorded output from the recorded RPC responses, using every recorded call. Record new cases
- * with scripts/record-fixture.ts.
+ * with packages/mcp/scripts/record-fixture.ts.
  */
 import { afterAll, describe, expect, test } from "bun:test";
-import { setTransportProvider } from "../src/core/services/clients.js";
-import { connectToolsClient, resultText } from "./helpers.js";
-import { takeBlockedHosts } from "./setup.js";
-import { loadToolFixtures, recordingProvider, replayProvider, RPC_URL_PLACEHOLDER } from "./support/fixtures.js";
+import { setTransportProvider } from "@mcpdotdirect/evm-core/services/clients";
+import { connectToolsClient, resultText, TOOL_FIXTURE_DIR } from "./helpers.js";
+import { takeBlockedHosts } from "@mcpdotdirect/evm-core/test/network-guard";
+import { loadToolFixtures, recordingProvider, replayProvider, RPC_URL_PLACEHOLDER } from "@mcpdotdirect/evm-core/test/fixtures";
 
 afterAll(() => setTransportProvider());
 
 describe("recorded tool fixtures", () => {
-  for (const { file, fixture } of loadToolFixtures()) {
+  for (const { file, fixture } of loadToolFixtures(TOOL_FIXTURE_DIR)) {
     test(`${file}: ${fixture.description}`, async () => {
       const replay = replayProvider(fixture.calls);
       setTransportProvider(replay.provider);

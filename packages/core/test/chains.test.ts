@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, mock, test } from "bun:test";
-import { getChain, getRpcUrl, resolveChainId } from "../src/core/chains.js";
-import { fetchContractABI } from "../src/core/services/abi.js";
-import { ANVIL_ADDRESS } from "./helpers.js";
+import { getChain, getRpcUrl, resolveChainId } from "../src/chains.js";
+import { fetchContractABI } from "../src/services/abi.js";
+
+// anvil's well-known account #0, used only as a syntactically valid address.
+const ANVIL_ADDRESS = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
 
 describe("network resolution never falls back to mainnet", () => {
   test("known names and numeric ids still resolve", () => {

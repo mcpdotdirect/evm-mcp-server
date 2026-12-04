@@ -6,7 +6,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { custom, http, RpcRequestError, type EIP1193RequestFn } from "viem";
-import type { TransportProvider } from "../../src/core/services/clients.js";
+import type { TransportProvider } from "../../src/services/clients.js";
 
 /** Stands in for the endpoint URL everywhere a fixture would otherwise contain it. */
 export const RPC_URL_PLACEHOLDER = "<rpc>";
@@ -36,9 +36,7 @@ export interface ToolFixture {
   output: { isError: boolean; text: string };
 }
 
-export const TOOL_FIXTURE_DIR = join(import.meta.dir, "../fixtures/tools");
-
-export function loadToolFixtures(dir = TOOL_FIXTURE_DIR): Array<{ file: string; fixture: ToolFixture }> {
+export function loadToolFixtures(dir: string): Array<{ file: string; fixture: ToolFixture }> {
   return readdirSync(dir)
     .filter((file) => file.endsWith(".json"))
     .sort()

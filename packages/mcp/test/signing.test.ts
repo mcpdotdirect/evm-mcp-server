@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { getWalletClient } from "../src/core/services/clients.js";
-import { getConfiguredPrivateKey, signMessage, signTypedData } from "../src/core/services/wallet.js";
-import { isSigningEnabled, SIGNING_FLAG, SIGNING_TOOLS } from "../src/core/signing.js";
+import { getWalletClient } from "@mcpdotdirect/evm-core/services/clients";
+import { getConfiguredPrivateKey, signMessage, signTypedData } from "@mcpdotdirect/evm-core/services/wallet";
+import { isSigningEnabled, SIGNING_FLAG, SIGNING_TOOLS } from "@mcpdotdirect/evm-core/signing";
 import { ANVIL_ADDRESS, ANVIL_ADDRESS_1, ANVIL_KEY, ANVIL_MNEMONIC, connectToolsClient, resultText } from "./helpers.js";
 
 const TYPED_DATA = {

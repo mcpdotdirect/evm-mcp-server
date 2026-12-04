@@ -15,6 +15,6 @@
     "forceConsistentCasingInFileNames": true,
     "noEmit": true
   },
-  "include": ["src/**/*", "test/**/*", "scripts/**/*"],
+  "include": ["packages/*/src/**/*", "packages/*/test/**/*", "packages/*/scripts/**/*", "scripts/**/*"],
   "exclude": ["node_modules", "dist", "build"]
 }

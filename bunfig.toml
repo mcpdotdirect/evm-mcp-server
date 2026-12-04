@@ -1,2 +1,2 @@
 [test]
-preload = ["./test/setup.ts"]
+preload = ["./packages/core/test/support/network-guard.ts"]

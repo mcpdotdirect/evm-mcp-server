@@ -3,9 +3,8 @@
  * deprecated on npm, or the MCP specification has a stable revision newer than MCP_SPEC_TARGET.
  * Run weekly by .github/workflows/freshness.yml; `bun scripts/check-freshness.ts` locally.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import pkg from "../package.json" with { type: "json" };
 
 /** The MCP specification revision v3 targets (docs/v3-design.md, Versions). */
 const MCP_SPEC_TARGET = "2026-07-28";
@@ -18,16 +17,33 @@ const SAME_MAJOR = new Set(["@types/node"]);
 
 type Manifest = { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
 
-const problems: string[] = [];
-const deps = { ...(pkg as Manifest).dependencies, ...(pkg as Manifest).devDependencies };
+const ROOT = join(import.meta.dir, "..");
+const packageDirs = [ROOT, ...readdirSync(join(ROOT, "packages")).map((name) => join(ROOT, "packages", name))]
+  .filter((dir) => existsSync(join(dir, "package.json")));
 
-for (const name of Object.keys(deps).sort()) {
-  let installed: string | undefined;
-  try {
-    installed = JSON.parse(readFileSync(join(import.meta.dir, "..", "node_modules", name, "package.json"), "utf8")).version;
-  } catch {
-    installed = undefined;
+/** Direct dependencies of the root and every workspace package, mapped to the directories that declare them. */
+const deps = new Map<string, string[]>();
+for (const dir of packageDirs) {
+  const manifest = JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as Manifest;
+  for (const [name, range] of Object.entries({ ...manifest.dependencies, ...manifest.devDependencies })) {
+    if (range.startsWith("workspace:")) continue;
+    deps.set(name, [...(deps.get(name) ?? []), dir]);
   }
+}
+
+/** The version bun installed for a package, looking in the declaring package first, then the root. */
+function installedVersion(name: string, dir: string): string | undefined {
+  for (const base of [dir, ROOT]) {
+    const manifest = join(base, "node_modules", name, "package.json");
+    if (existsSync(manifest)) return JSON.parse(readFileSync(manifest, "utf8")).version;
+  }
+  return undefined;
+}
+
+const problems: string[] = [];
+
+for (const [name, dirs] of [...deps.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+  const installed = installedVersion(name, dirs[0]);
   const res = await fetch(`https://registry.npmjs.org/${name.replace("/", "%2F")}`);
   if (!res.ok) {
     problems.push(`${name}: registry answered ${res.status}`);

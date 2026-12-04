@@ -1,9 +1,14 @@
 import { request } from "node:http";
 import { connect, createServer } from "node:net";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { registerEVMTools } from "../src/core/tools.js";
+import { registerEVMTools } from "../src/tools.js";
+
+/** The mcp package directory, so spawned servers and builds do not depend on the cwd. */
+export const PACKAGE_DIR = join(import.meta.dir, "..");
+export const TOOL_FIXTURE_DIR = join(import.meta.dir, "fixtures/tools");
 
 // anvil's well-known account #0. Throwaway test key, never funded on a live network.
 export const ANVIL_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -55,11 +60,11 @@ let nodeBundlePath: Promise<string> | undefined;
  */
 export function nodeBundle(): Promise<string> {
   nodeBundlePath ??= (async () => {
-    const build = Bun.spawn(["bun", "run", "build:http"], { stdout: "ignore", stderr: "pipe" });
+    const build = Bun.spawn(["bun", "run", "build:http"], { cwd: PACKAGE_DIR, stdout: "ignore", stderr: "pipe" });
     if ((await build.exited) !== 0) {
       throw new Error(`bun run build:http failed:\n${await new Response(build.stderr).text()}`);
     }
-    return "build/http-server.js";
+    return join(PACKAGE_DIR, "build/http-server.js");
   })();
   return nodeBundlePath;
 }
@@ -67,7 +72,7 @@ export function nodeBundle(): Promise<string> {
 /** Spawns the HTTP server on a free port: the TypeScript source under Bun, or the built bundle under Node. */
 async function spawnServer(env: Record<string, string>, runtime: Runtime) {
   const port = await freePort();
-  const command = runtime === "bun" ? ["bun", "run", "src/server/http-server.ts"] : ["node", await nodeBundle()];
+  const command = runtime === "bun" ? ["bun", "run", join(PACKAGE_DIR, "src/server/http-server.ts")] : ["node", await nodeBundle()];
   const proc = Bun.spawn(command, {
     env: { PATH: process.env.PATH ?? "", MCP_PORT: String(port), ...env },
     stdout: "ignore",

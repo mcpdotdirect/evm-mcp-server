@@ -1,0 +1,19 @@
+{
+  "name": "@mcpdotdirect/evm-core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Chains, RPC clients and EVM services shared by the evm-mcp-server CLI and MCP server. Bundled into the published package, not published on its own.",
+  "type": "module",
+  "exports": {
+    "./chains": "./src/chains.ts",
+    "./signing": "./src/signing.ts",
+    "./services": "./src/services/index.ts",
+    "./services/*": "./src/services/*.ts",
+    "./test/fixtures": "./test/support/fixtures.ts",
+    "./test/network-guard": "./test/support/network-guard.ts"
+  },
+  "dependencies": {
+    "viem": "^2.39.3"
+  },
+  "license": "MIT"
+}

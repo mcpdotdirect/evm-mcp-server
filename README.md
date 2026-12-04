@@ -269,7 +269,7 @@ The HTTP server reads these environment variables:
 - `MCP_PORT`: port to listen on (default `3001`).
 - `MCP_ALLOWED_HOSTS`: comma-separated extra hostnames to accept in the `Host` and `Origin` headers, written as bare names or addresses without a scheme or port (`mcp.internal`, not `http://mcp.internal:3001`). By default only localhost names are accepted, plus `MCP_HOST` when it is a specific address. The server refuses to start if an entry has a port or scheme.
 
-Tools use Ethereum mainnet when `network` is omitted. An unrecognised network name is an error, never a silent switch to mainnet. Chain and RPC definitions live in `src/core/chains.ts`.
+Tools use Ethereum mainnet when `network` is omitted. An unrecognised network name is an error, never a silent switch to mainnet. Chain and RPC definitions live in `packages/core/src/chains.ts`.
 
 ## 🚀 Usage
 
@@ -631,42 +631,37 @@ This server can act with real funds. When `EVM_PRIVATE_KEY` or `EVM_MNEMONIC` is
 
 ## 📁 Project Structure
 
+The repo is a bun workspace. `packages/core` holds the chain registry, RPC clients and EVM services and knows nothing about MCP. `packages/mcp` is the published `@mcpdotdirect/evm-mcp-server` package: the MCP tools, resources and prompts, the stdio and HTTP servers, and the `evm-mcp-server` binary. Core is bundled into its build.
+
 ```
-mcp-evm-server/
-├── src/
-│   ├── index.ts                # Main stdio server entry point
-│   ├── server/                 # Server-related files
-│   │   ├── http-server.ts      # HTTP server with SSE
-│   │   └── server.ts           # General server setup
-│   ├── core/
-│   │   ├── chains.ts           # Chain definitions and utilities
-│   │   ├── resources.ts        # MCP resources implementation
-│   │   ├── tools.ts            # MCP tools implementation
-│   │   ├── prompts.ts          # MCP prompts implementation
-│   │   └── services/           # Core blockchain services
-│   │       ├── index.ts        # Operation exports
-│   │       ├── balance.ts      # Balance services
-│   │       ├── transfer.ts     # Token transfer services
-│   │       ├── utils.ts        # Utility functions
-│   │       ├── tokens.ts       # Token metadata services
-│   │       ├── contracts.ts    # Contract interactions
-│   │       ├── transactions.ts # Transaction services
-│   │       └── blocks.ts       # Block services
-│   │       └── clients.ts      # RPC client utilities
-├── package.json
-├── tsconfig.json
-└── README.md
+packages/
+├── core/
+│   ├── src/
+│   │   ├── chains.ts       # Chain definitions and network resolution
+│   │   ├── signing.ts      # The EVM_MCP_ENABLE_SIGNING gate
+│   │   └── services/       # Balances, tokens, contracts, transactions, ENS, ABI, wallet, RPC clients
+│   └── test/               # Core tests, the recorded-fixture harness and the test network guard
+└── mcp/
+    ├── bin/cli.js          # The evm-mcp-server binary
+    ├── src/
+    │   ├── index.ts        # stdio entry point
+    │   ├── tools.ts        # MCP tools
+    │   ├── resources.ts    # MCP resources
+    │   ├── prompts.ts      # MCP prompts
+    │   └── server/         # Server setup, HTTP server and its Host/Origin guard
+    ├── scripts/record-fixture.ts
+    └── test/               # Tool, HTTP and security tests, recorded tool fixtures
 ```
 
 ## 🛠️ Development
 
-To modify or extend the server:
+Run `bun install`, then `bun test`, `bun run typecheck`, `bun run build` and `bun run build:http` from the repo root. Tests never call a live RPC: they replay fixtures in `packages/mcp/test/fixtures/tools`, recorded with `bun packages/mcp/scripts/record-fixture.ts`.
 
-1. Add new services in the appropriate file under `src/core/services/`
-2. Register new tools in `src/core/tools.ts`
-3. Register new resources in `src/core/resources.ts`
-4. Add new network support in `src/core/chains.ts`
-5. To change server configuration, edit the hardcoded values in `src/server/http-server.ts`
+1. Add new services in the appropriate file under `packages/core/src/services/`
+2. Register new tools in `packages/mcp/src/tools.ts`
+3. Register new resources in `packages/mcp/src/resources.ts`
+4. Add new network support in `packages/core/src/chains.ts`
+5. To change server configuration, edit the hardcoded values in `packages/mcp/src/server/http-server.ts`
 
 ## 📄 License
 

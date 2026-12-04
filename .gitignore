@@ -29,3 +29,7 @@ build/
 
 # Finder (MacOS) folder config
 .DS_Store
+
+# Copied in by the mcp package's prepack script
+packages/mcp/README.md
+packages/mcp/LICENSE

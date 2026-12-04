@@ -4,7 +4,7 @@ import startServer from "./server.js";
 import express, { Request, Response } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { buildAllowedHostnames, formatHostForUrl, hostOriginGuard, isLoopbackHost, resolveBindHost } from "./security.js";
-import { isSigningEnabled } from "../core/signing.js";
+import { isSigningEnabled } from "@mcpdotdirect/evm-core/signing";
 
 // Environment variables
 const PORT = parseInt(process.env.MCP_PORT || "3001", 10);

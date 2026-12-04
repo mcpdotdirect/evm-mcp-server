@@ -1,77 +1,26 @@
 {
-  "name": "@mcpdotdirect/evm-mcp-server",
-  "module": "src/index.ts",
+  "name": "evm-mcp-server-workspace",
+  "private": true,
   "type": "module",
-  "version": "2.0.4",
-  "description": "MCP server for interacting with EVM-compatible blockchains - supports 22 tools and 10 prompts across 60+ networks",
-  "bin": {
-    "evm-mcp-server": "./bin/cli.js"
-  },
-  "main": "build/index.js",
-  "files": [
-    "build/",
-    "bin/",
-    "README.md",
-    "LICENSE"
+  "workspaces": [
+    "packages/*"
   ],
   "scripts": {
-    "start": "bun run src/index.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "build": "bun build src/index.ts --outdir build --target node",
-    "build:http": "bun build src/server/http-server.ts --outdir build --target node --outfile http-server.js",
-    "dev": "bun --watch src/index.ts",
-    "start:http": "bun run src/server/http-server.ts",
-    "dev:http": "bun --watch src/server/http-server.ts",
-    "prepublishOnly": "bun run build && bun run build:http",
-    "version:patch": "npm version patch",
-    "version:minor": "npm version minor",
-    "version:major": "npm version major",
-    "release": "npm publish",
+    "build": "bun run --cwd packages/mcp build",
+    "build:http": "bun run --cwd packages/mcp build:http",
+    "start": "bun run --cwd packages/mcp start",
+    "start:http": "bun run --cwd packages/mcp start:http",
+    "dev": "bun run --cwd packages/mcp dev",
+    "dev:http": "bun run --cwd packages/mcp dev:http",
     "changelog": "conventional-changelog -p angular -i CHANGELOG.md -s -r 0",
-    "changelog:latest": "conventional-changelog -p angular -r 1 > RELEASE_NOTES.md",
-    "inspect": "npx @modelcontextprotocol/inspector node build/index.js"
+    "changelog:latest": "conventional-changelog -p angular -r 1 > RELEASE_NOTES.md"
   },
   "devDependencies": {
     "@types/bun": "latest",
-    "@types/express": "^5.0.0",
     "@types/node": "^22.0.0",
-    "conventional-changelog-cli": "^5.0.0"
-  },
-  "peerDependencies": {
+    "conventional-changelog-cli": "^5.0.0",
     "typescript": "^5.8.2"
-  },
-  "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.22.0",
-    "express": "^4.21.2",
-    "viem": "^2.39.3",
-    "zod": "^3.24.3"
-  },
-  "keywords": [
-    "mcp",
-    "model-context-protocol",
-    "evm",
-    "blockchain",
-    "ethereum",
-    "web3",
-    "smart-contracts",
-    "ai",
-    "agent"
-  ],
-  "author": "vcart <info@mcp.direct>",
-  "license": "MIT",
-  "engines": {
-    "node": ">=20.0.0"
-  },
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/mcpdotdirect/evm-mcp-server"
-  },
-  "bugs": {
-    "url": "https://github.com/mcpdotdirect/evm-mcp-server/issues"
-  },
-  "homepage": "https://github.com/mcpdotdirect/evm-mcp-server#readme",
-  "publishConfig": {
-    "access": "public"
   }
 }

@@ -1,6 +1,6 @@
 /**
- * Preloaded before every test file (bunfig.toml). Tests must not reach a live network: RPC
- * responses come from recorded fixtures (test/support/fixtures.ts) and explorer calls are
+ * Preloaded before every test file by the bunfig.toml at the repo root and in each package. Tests must not reach a live network: RPC
+ * responses come from recorded fixtures (./fixtures.ts) and explorer calls are
  * mocked. A fetch to a non-loopback host is refused, and the test that made it fails even if
  * the code under test swallowed the error.
  */

@@ -1,0 +1,2 @@
+[test]
+preload = ["./test/support/network-guard.ts"]

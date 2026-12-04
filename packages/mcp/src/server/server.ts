@@ -1,9 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { registerEVMResources } from "../core/resources.js";
-import { registerEVMTools } from "../core/tools.js";
-import { registerEVMPrompts } from "../core/prompts.js";
-import { getSupportedNetworks } from "../core/chains.js";
-import { isSigningEnabled, SIGNING_FLAG } from "../core/signing.js";
+import { registerEVMResources } from "../resources.js";
+import { registerEVMTools } from "../tools.js";
+import { registerEVMPrompts } from "../prompts.js";
+import { getSupportedNetworks } from "@mcpdotdirect/evm-core/chains";
+import { isSigningEnabled, SIGNING_FLAG } from "@mcpdotdirect/evm-core/signing";
 
 // Create and start the MCP server
 async function startServer() {
