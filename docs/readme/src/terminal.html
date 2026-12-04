@@ -5,27 +5,29 @@
   Ethereum RPC; the text is reproduced verbatim, nothing is invented. Re-run the
   command and paste the fresh output here if the block or fee need refreshing.
   Rendered to PNG at 2x with Playwright headless Chromium via render.mjs.
+
+  On-brand with mcp.direct (terminal.css, dark): a bordered code block with no
+  window chrome, the site monospace stack, white output, blue prompt (#62c4ff),
+  grey secondary (#a3abba), pink warning (#ff3c74). No traffic lights, no green.
 -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <style>
       :root {
-        --card: #0d1117;
-        --bar: #161b22;
-        --edge: #21262d;
-        --title: #7d8590;
-        --cmd: #e6edf3;
-        --out: #c9d1d9;
-        --dim: #6e7681;
-        --prompt: #3fb950;
-        --warn: #e3b341;
-        --ok: #3fb950;
+        --card: #0b0b0b;      /* near-black, like the site; the site body is #000 */
+        --edge: #4a4a4a;      /* terminal.css --primary-color (borders) */
+        --out: #ffffff;       /* terminal.css --font-color */
+        --dim: #a3abba;       /* terminal.css --secondary-color */
+        --prompt: #62c4ff;    /* terminal.css --progress-bar-fill (blue accent) */
+        --warn: #ff3c74;      /* terminal.css --error-color (pink) */
+        --mono: "Menlo", "Monaco", "Lucida Console", "Liberation Mono",
+                "DejaVu Sans Mono", "Bitstream Vera Sans Mono", "Courier New", monospace;
       }
       * { margin: 0; padding: 0; box-sizing: border-box; }
       body {
         background: transparent;
-        font-family: "SF Mono", "JetBrains Mono", "Menlo", "Consolas", monospace;
+        font-family: var(--mono);
         -webkit-font-smoothing: antialiased;
       }
       .wrap { display: inline-block; padding: 36px; }
@@ -33,63 +35,38 @@
         width: 936px;
         background: var(--card);
         border: 1px solid var(--edge);
-        border-radius: 12px;
         overflow: hidden;
-        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
-      }
-      .titlebar {
-        height: 44px;
-        background: var(--bar);
-        border-bottom: 1px solid var(--edge);
-        display: flex;
-        align-items: center;
-        padding: 0 16px;
-        position: relative;
-      }
-      .dots { display: flex; gap: 9px; }
-      .dot { width: 13px; height: 13px; border-radius: 50%; }
-      .dot.r { background: #ec6a5e; }
-      .dot.y { background: #f4bf4f; }
-      .dot.g { background: #61c554; }
-      .titlebar .name {
-        position: absolute;
-        left: 0; right: 0;
-        text-align: center;
-        font-size: 13.5px;
-        color: var(--title);
-        letter-spacing: 0.02em;
       }
       pre {
-        padding: 22px 26px 26px;
+        /* Set explicitly: the browser stylesheet gives pre its own monospace
+           family, so without this the pre never inherits body's --mono. */
+        font-family: var(--mono);
+        padding: 30px 32px 32px;
         font-size: 15px;
-        line-height: 1.62;
+        line-height: 1.6;
         color: var(--out);
         white-space: pre-wrap;
         word-break: break-word;
         tab-size: 4;
       }
       .prompt { color: var(--prompt); }
-      .cmd { color: var(--cmd); }
       .cont { color: var(--dim); }
       .warn { color: var(--warn); }
-      .ok { color: var(--ok); }
+      .note { color: var(--prompt); }
+      .dim { color: var(--dim); }
     </style>
   </head>
   <body>
     <div class="wrap">
       <div class="term">
-        <div class="titlebar">
-          <div class="dots"><span class="dot r"></span><span class="dot y"></span><span class="dot g"></span></div>
-          <div class="name">evm-cli · prepare</div>
-        </div>
-<pre><span class="prompt">$</span> <span class="cmd">evm-cli prepare --chain ethereum --from vitalik.eth --kind approve</span> <span class="cont">\</span>
-<span class="cmd">    --token 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48</span> <span class="cont">\</span>
-<span class="cmd">    --spender 0x000000000022D473030F116dDEE9F6B43aC78BA3 --amount unlimited</span>
+<pre><span class="prompt">$</span> evm-cli prepare --chain ethereum --from vitalik.eth --kind approve <span class="cont">\</span>
+    --token 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48 <span class="cont">\</span>
+    --spender 0x000000000022D473030F116dDEE9F6B43aC78BA3 --amount unlimited
 
 <span class="warn">This is an unlimited approval: 0x000000000022D473030F116dDEE9F6B43aC78BA3 can move all of the sender's "USDC" (0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48), now and later, until the approval is revoked.</span>
 Prepared for "vitalik.eth" (0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045) to let 0x000000000022D473030F116dDEE9F6B43aC78BA3 spend an unlimited amount of "USDC" (0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48) [115792089237316195423570985008687907853269984665640564039457584007913129639935 base units], on Ethereum (chain 1).
-The node's gas estimate at block 26,557,645 on Ethereum did not revert: about 56,650 gas, up to 0.0000454962091452 ETH at current fees. Its effects were not simulated. <span class="ok">Nothing was signed or sent.</span>
-To sign it from 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045: open the EIP-681 link in a wallet with that account selected, run the cast command with an RPC URL and a signer such as --ledger, or load the Safe Transaction Builder file in the Safe app. The wallet sets the nonce and gas limit; the raw fields are in the result.</pre>
+The node's gas estimate at block 26,557,645 on Ethereum did not revert: about 56,650 gas, up to 0.0000454962091452 ETH at current fees. Its effects were not simulated. <span class="note">Nothing was signed or sent.</span>
+<span class="dim">To sign it from 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045: open the EIP-681 link in a wallet with that account selected, run the cast command with an RPC URL and a signer such as --ledger, or load the Safe Transaction Builder file in the Safe app. The wallet sets the nonce and gas limit; the raw fields are in the result.</span></pre>
       </div>
     </div>
   </body>
