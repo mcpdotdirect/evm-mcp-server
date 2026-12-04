@@ -1,3 +1,21 @@
+## [2.0.5](https://github.com/mcpdotdirect/evm-mcp-server/compare/v2.0.4...v2.0.5) (2026-12-04)
+
+
+### Bug Fixes
+
+* close the open-wallet and DNS-rebinding exposures ([#45](https://github.com/mcpdotdirect/evm-mcp-server/issues/45)) ([f60c45f](https://github.com/mcpdotdirect/evm-mcp-server/commit/f60c45fe69dfa107b61ba899b82ac196da3dac22))
+* reject malformed and rounded transfer amounts ([435ef1f](https://github.com/mcpdotdirect/evm-mcp-server/commit/435ef1f267e5202e34f04c8dc26885d48770fce9))
+* return the approval hash instead of failing after broadcast ([0b933c3](https://github.com/mcpdotdirect/evm-mcp-server/commit/0b933c33b4b0512ec644cec7fc106052e0ba6255))
+* set multicall3 on both MegaETH chains ([d44ec9c](https://github.com/mcpdotdirect/evm-mcp-server/commit/d44ec9c4411a6796cca67ed23093b61e217c8319))
+* validate contract addresses and empty values on signing paths ([2f87b01](https://github.com/mcpdotdirect/evm-mcp-server/commit/2f87b014169129b6f79557fe98670f37d1653649))
+
+
+### Features
+
+* add MegaETH mainnet and testnet support ([2521432](https://github.com/mcpdotdirect/evm-mcp-server/commit/252143231c802d49851d2d25f152c5c67e256add))
+
+
+
 ## [2.0.4](https://github.com/mcpdotdirect/evm-mcp-server/compare/v2.0.3...v2.0.4) (2025-11-26)
 
 
