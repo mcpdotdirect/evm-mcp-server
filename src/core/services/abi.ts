@@ -1,5 +1,5 @@
 import { type Address } from 'viem';
-import { resolveChainId, getSupportedNetworks } from '../chains.js';
+import { resolveChainId } from '../chains.js';
 
 /**
  * Fetch contract ABI from Etherscan v2 API (unified endpoint for all EVM chains)
@@ -18,14 +18,8 @@ export async function fetchContractABI(
     throw new Error('ETHERSCAN_API_KEY environment variable is not set. Set it to fetch contract ABIs from block explorers.');
   }
 
-  // Resolve chain ID using the chains.ts utilities
-  let chainId: number;
-  try {
-    chainId = resolveChainId(network);
-  } catch (error) {
-    const supported = getSupportedNetworks();
-    throw new Error(`Network "${network}" is not supported. Supported: ${supported.join(', ')}`);
-  }
+  // Throws CHAIN_UNKNOWN, with the next step, for a name that does not resolve
+  const chainId = resolveChainId(network);
 
   try {
     // Use unified Etherscan v2 API endpoint
