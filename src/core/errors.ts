@@ -3,6 +3,7 @@
  * branch on, a `next` action it can take, and whether retrying the same call may help. The
  * message ends with the next action, so a client that shows only text still gets it.
  */
+import { decodeErrorResult, type Abi, type Hex } from "viem";
 import { onchainText } from "./output.js";
 import { redactSecrets } from "./rpc.js";
 
@@ -89,6 +90,34 @@ export function errorCall(errorName: string, args: readonly unknown[]): string {
     ? String(arg)
     : JSON.stringify(arg, (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value))));
   return onchainText(`${errorName}(${shown.join(", ")})`);
+}
+
+/** Hex revert data anywhere along an error's cause chain. */
+function revertData(error: unknown): Hex | undefined {
+  const seen = new Set<unknown>();
+  for (let current = error; current instanceof Error && !seen.has(current); current = current.cause) {
+    seen.add(current);
+    const { data } = current as { data?: unknown };
+    if (typeof data === "string" && /^0x[0-9a-f]*$/i.test(data) && data.length > 2) return data as Hex;
+    if (data && typeof data === "object" && typeof (data as { data?: unknown }).data === "string") return (data as { data: Hex }).data;
+  }
+  return undefined;
+}
+
+/**
+ * The revert data an error carries, decoded and sanitized: a reason string in quotes, a panic or a
+ * custom error from `abi` with its arguments, or an unknown error's selector. Undefined when the
+ * error carries no revert data.
+ */
+export function decodedRevert(error: unknown, abi: Abi = []): string | undefined {
+  const data = revertData(error);
+  if (!data) return undefined;
+  try {
+    const { errorName, args = [] } = decodeErrorResult({ abi, data });
+    return errorName === "Error" ? `"${onchainText(args[0])}"` : errorCall(errorName, args);
+  } catch {
+    return `an unknown error ${onchainText(data.slice(0, 10))}`;
+  }
 }
 
 /**

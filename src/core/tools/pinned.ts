@@ -11,6 +11,8 @@ export interface Pinned {
   chain: Chain;
   client: PublicClient;
   blockNumber: bigint;
+  /** The block's timestamp, in seconds. */
+  timestamp: bigint;
   /** "at block 1,234 on Base", for summaries. */
   at: string;
   meta(sources?: string[]): Meta;
@@ -26,6 +28,7 @@ export async function pinBlock(chainInput: string, block = 'latest'): Promise<Pi
     chain,
     client,
     blockNumber,
+    timestamp: header.timestamp,
     at: `at block ${blockNumber.toLocaleString('en-US')} on ${chain.name}`,
     meta: (sources = []) => ({
       chainId: chain.id,

@@ -78,6 +78,19 @@ export function fakeChain(chain: FakeChain): string[] {
       if (method === "eth_getCode") return chain.code?.[(args[0] as string).toLowerCase()] ?? "0x";
       if (method === "eth_getStorageAt") return chain.storage?.[`${(args[0] as string).toLowerCase()}:${args[1]}`] ?? pad("0x0");
       if (method === "eth_getBalance") return `0x${(chain.balances?.[(args[0] as string).toLowerCase()] ?? 0n).toString(16)}`;
+      if (method === "eth_maxPriorityFeePerGas") return "0x1";
+      if (method === "eth_gasPrice") return "0x3b9aca00";
+      if (method === "eth_estimateGas") {
+        if (chain.down === "internal") throw new RpcRequestError({ body: {}, error: { code: -32603, message: "upstream unavailable" }, url: "http://127.0.0.1" });
+        if (chain.down) throw new HttpRequestError({ url: "http://127.0.0.1", status: 503, details: "upstream unavailable" });
+        const { from, to, data = "0x", value = "0x0" } = args[0] as { from: string; to: string; data?: Hex; value?: Hex };
+        if (BigInt(value) > (chain.balances?.[from.toLowerCase()] ?? 0n)) {
+          throw new RpcRequestError({ body: {}, error: { code: -32000, message: "insufficient funds for gas * price + value" }, url: "http://127.0.0.1" });
+        }
+        seen.push(to.toLowerCase());
+        if (data !== "0x" || chain.calls?.[to.toLowerCase()]) answer(to, data);
+        return data === "0x" ? "0x5208" : "0xc350";
+      }
       if (method === "eth_getTransactionByHash") return chain.transactions?.[(args[0] as string).toLowerCase()]?.tx ?? null;
       if (method === "eth_getTransactionReceipt") return chain.transactions?.[(args[0] as string).toLowerCase()]?.receipt ?? null;
       if (method !== "eth_call") throw new Error(`unexpected ${method}`);

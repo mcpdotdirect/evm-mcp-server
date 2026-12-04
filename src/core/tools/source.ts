@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { formatAbiParams } from 'viem/utils';
-import { getAddress, isAddress, type Abi, type AbiFunction, type Address } from 'viem';
+import { type Abi, type AbiFunction, type Address } from 'viem';
+import { checkedAddress } from '../address.js';
 import { getChain } from '../chains.js';
 import { EvmError } from '../errors.js';
 import { findVerifiedContract, type LookupAttempt, type SourceFile, type VerifiedContract } from '../explorers.js';
@@ -19,13 +20,7 @@ const input = z.object({
   offset: z.number().int().min(0).optional().describe('Character offset into the file, to page through a long one.'),
 });
 
-export function contractAddress(value: string): Address {
-  const trimmed = value.trim();
-  if (!isAddress(trimmed, { strict: false })) {
-    throw new EvmError('INVALID_INPUT', `${JSON.stringify(trimmed.slice(0, 80))} is not a contract address`, 'Pass a 0x address of 40 hex characters');
-  }
-  return getAddress(trimmed);
-}
+export const contractAddress = (value: string): Address => checkedAddress(value, 'a contract address');
 
 /** Recursively passes every string in an explorer's ABI through onchainText. */
 export function safeAbi(abi: Abi): Abi {

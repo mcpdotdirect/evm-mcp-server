@@ -1,9 +1,10 @@
 import { z } from 'zod';
 import {
-  erc20Abi, getAddress, isAddress, parseAbiItem, toFunctionSelector, zeroAddress,
+  erc20Abi, parseAbiItem, toFunctionSelector, zeroAddress,
   type Abi, type AbiFunction, type AbiParameter, type Address, type Chain, type Hex, type PublicClient,
 } from 'viem';
 import { formatAbiItem } from 'viem/utils';
+import { checkedAddress, looksLikeAddress } from '../address.js';
 import { EvmError, toolErrorData, type ToolErrorData } from '../errors.js';
 import { findVerifiedContract, type SourceProvider } from '../explorers.js';
 import { onchainText, type ToolResult } from '../output.js';
@@ -217,7 +218,7 @@ export function coerce(param: AbiParameter, value: unknown): unknown {
     throw invalidArg(param, value);
   }
   if (param.type === 'address') {
-    if (typeof value === 'string' && isAddress(value.trim(), { strict: false })) return getAddress(value.trim());
+    if (typeof value === 'string' && looksLikeAddress(value)) return checkedAddress(value);
     throw invalidArg(param, value);
   }
   if (param.type === 'bool') {
@@ -233,7 +234,7 @@ export function coerce(param: AbiParameter, value: unknown): unknown {
     if (typeof value === 'string') return value;
     throw invalidArg(param, value);
   }
-  return value;
+  throw new EvmError('INVALID_INPUT', `Arguments of type ${param.type} are not supported`, 'Use a function whose parameters are integers, addresses, bools, bytes, strings, arrays or tuples');
 }
 
 /** Longer returned arrays are cut to this many items, and longer `bytes` to this many bytes. */

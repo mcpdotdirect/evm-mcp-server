@@ -1,12 +1,12 @@
 import { z } from 'zod';
 import {
-  decodeErrorResult, decodeEventLog, decodeFunctionData, erc20Abi, getAddress, parseAbi, toFunctionSelector,
+  decodeEventLog, decodeFunctionData, erc20Abi, getAddress, parseAbi, toFunctionSelector,
   type Abi, type AbiFunction, type Address, type Hex, type Log, type Transaction, type TransactionReceipt,
 } from 'viem';
 import { getChain } from '../chains.js';
 import { findVerifiedContract, type SourceProvider } from '../explorers.js';
 import { getPublicClient } from '../services/clients.js';
-import { errorCall, EvmError, toEvmError } from '../errors.js';
+import { decodedRevert, EvmError, toEvmError } from '../errors.js';
 import { amount, grouped, onchainText, tokenLabel, type Amount, type ToolResult } from '../output.js';
 import { defineTool, READ_ONLY } from '../tool.js';
 import { pinBlock, readEach, type Pinned } from './pinned.js';
@@ -183,18 +183,6 @@ async function calledFunction(chainId: number, to: Address, data: Hex, cut: Cut)
   return { function: selector, selector, ...(explorerUnavailable ? { explorerUnavailable } : {}) };
 }
 
-/** Hex revert data anywhere along an error's cause chain. */
-function revertData(error: unknown): Hex | undefined {
-  const seen = new Set<unknown>();
-  for (let current = error; current instanceof Error && !seen.has(current); current = current.cause) {
-    seen.add(current);
-    const { data } = current as { data?: unknown };
-    if (typeof data === 'string' && /^0x[0-9a-f]*$/i.test(data) && data.length > 2) return data as Hex;
-    if (data && typeof data === 'object' && typeof (data as { data?: unknown }).data === 'string') return (data as { data: Hex }).data;
-  }
-  return undefined;
-}
-
 /**
  * Why a reverted transaction reverted, by replaying it as a call at the end of the block before
  * it. The replay does not include transactions earlier in the same block, and runs with the
@@ -208,15 +196,8 @@ async function revertReason(pinned: Pinned, tx: Transaction, abi?: Abi): Promise
     return 'Replayed at the end of the previous block, the call succeeds, so the revert depended on a transaction earlier in its block '
       + 'or on the block itself (its number or timestamp)';
   } catch (error) {
-    const data = revertData(error);
-    if (data) {
-      try {
-        const { errorName, args = [] } = decodeErrorResult({ abi: abi ?? [], data });
-        return `It reverted with ${errorName === 'Error' ? `"${onchainText(args[0])}"` : errorCall(errorName, args)}`;
-      } catch {
-        return `It reverted with an unknown error ${onchainText(data.slice(0, 10))}`;
-      }
-    }
+    const decoded = decodedRevert(error, abi);
+    if (decoded) return `It reverted with ${decoded}`;
     const evmError = toEvmError(error);
     if (evmError.code === 'CONTRACT_REVERTED') return 'It reverted without a reason';
     // An unreachable endpoint fails the whole answer, as any other read would.

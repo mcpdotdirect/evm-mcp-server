@@ -9,7 +9,7 @@ test("no v2 tool that signs or sends is registered, whatever the environment", a
   try {
     const { tools } = await (await connectToolsClient()).listTools();
     const names = tools.map((tool) => tool.name);
-    expect(names.length).toBe(7);
+    expect(names.length).toBe(8);
     for (const name of ["write_contract", "transfer_native", "transfer_erc20", "approve_token_spending", "sign_message", "sign_typed_data"]) {
       expect(names).not.toContain(name);
     }

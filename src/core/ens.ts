@@ -2,8 +2,9 @@
  * ENS on Ethereum mainnet, where names are registered. Names are onchain text: a primary name is
  * shown only after it resolves back to the same address, and it is sanitized like any other.
  */
-import { getAddress, isAddress, type Address, type PublicClient } from 'viem';
+import { getAddress, type Address, type PublicClient } from 'viem';
 import { normalize } from 'viem/ens';
+import { checkedAddress, looksLikeAddress } from './address.js';
 import { EvmError } from './errors.js';
 import { onchainText } from './output.js';
 import { getPublicClient } from './services/clients.js';
@@ -20,7 +21,7 @@ export type Target = { address: Address; name?: undefined } | { address?: undefi
 /** Checks an address or ENS name without any network call, so bad input fails before any read. */
 export function parseTarget(input: string): Target {
   const value = input.trim();
-  if (isAddress(value, { strict: false })) return { address: getAddress(value) };
+  if (looksLikeAddress(value)) return { address: checkedAddress(value) };
   const shown = JSON.stringify(onchainText(value.slice(0, 80)));
   if (!value.includes('.')) throw new EvmError('INVALID_INPUT', `${shown} is not an address or an ENS name`, "Pass a 0x address or a name such as 'vitalik.eth'");
   try {
@@ -28,6 +29,25 @@ export function parseTarget(input: string): Target {
   } catch {
     throw new EvmError('INVALID_INPUT', `${shown} is not a valid ENS name`, "Pass a name such as 'vitalik.eth'");
   }
+}
+
+/** An address the caller gave directly, or by the ENS name it was resolved from. */
+export interface Party {
+  address: Address;
+  ens?: string;
+}
+
+/** Resolves a parsed target for a read on `chainId` at `blockNumber` (see resolveName for which block ENS is read at). */
+export async function resolveParty(target: Target, chainId: number, blockNumber: bigint): Promise<Party> {
+  if (target.address) return { address: target.address };
+  return { address: await resolveName(target.name, chainId === ENS_CHAIN_ID ? blockNumber : undefined), ens: target.name };
+}
+
+/** How a summary names a party: the ENS name it came from with its address, and where the name was read off mainnet. */
+export function partyText(party: Party, chainId: number): string {
+  if (!party.ens) return party.address;
+  const when = chainId === ENS_CHAIN_ID ? '' : ', read on Ethereum mainnet at its latest block';
+  return `"${onchainText(party.ens)}" (${party.address}${when})`;
 }
 
 /**
