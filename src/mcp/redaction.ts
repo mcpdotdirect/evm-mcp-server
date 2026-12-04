@@ -32,7 +32,11 @@ function walk(value: unknown, redact: Redact, seen = new WeakMap<object, unknown
   }
   const out: Record<string, unknown> = {};
   seen.set(value, out);
-  for (const [key, item] of Object.entries(value)) out[redact(key)] = walk(item, redact, seen);
+  // Defined rather than assigned: assigning a key named __proto__ would set the copy's prototype
+  // and drop the field, and these keys can be parameter names a contract's deployer chose.
+  for (const [key, item] of Object.entries(value)) {
+    Object.defineProperty(out, redact(key), { value: walk(item, redact, seen), enumerable: true, writable: true, configurable: true });
+  }
   return out;
 }
 
