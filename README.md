@@ -139,6 +139,8 @@ Report security issues privately to info@mcp.direct rather than in a public issu
 
 Issues and pull requests are welcome. Clone the repository, run `bun install` (Bun 1.4.5 or newer), and run the tests with `bun test`. Start the server from source with `bun start`, or `bun start:http` for HTTP. Each tool is a plain function in `src/core/tools/`, listed in `toolDefinitions` in `src/core/tools/index.ts`; the MCP layer lives in `src/mcp/` and the chain registry in `src/core/chains.ts`.
 
+What we don't merge: listings and promotion (hosted versions, products, services or links to them in the README), and pull requests that add a single chain. Chains come from viem's registry, so add a missing chain to `viem/chains`, or load it yourself with `EVM_CHAINS_FILE`. Tests and fixes are welcome when they cover a real bug or behavior.
+
 ## License
 
 [MIT](./LICENSE)
