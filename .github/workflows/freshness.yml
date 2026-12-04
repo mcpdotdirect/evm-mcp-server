@@ -1,7 +1,7 @@
 name: Freshness
 
-# Weekly check that v3 stays current: known advisories, outdated or deprecated direct
-# dependencies, and a newer stable MCP specification than the one v3 targets.
+# Weekly check that v3 stays current. It fails on a known advisory, a deprecated direct
+# dependency or a newer stable MCP specification, and lists outdated versions without failing.
 on:
   schedule:
     - cron: "17 6 * * 1"
@@ -24,9 +24,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - name: Advisories
         run: bun audit
-      - name: Outdated report
-        run: bun outdated
-      - name: Outdated and deprecated direct dependencies, MCP spec revision
+      - name: Deprecated direct dependencies, MCP spec revision
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/check-freshness.ts

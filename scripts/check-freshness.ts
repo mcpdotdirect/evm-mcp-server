@@ -1,7 +1,8 @@
 /**
- * Fails when v3 has fallen behind: a direct dependency has a newer release or is marked
- * deprecated on npm, or the MCP specification has a stable revision newer than MCP_SPEC_TARGET.
- * Run weekly by .github/workflows/freshness.yml; `bun scripts/check-freshness.ts` locally.
+ * Fails when a direct dependency is marked deprecated on npm, the MCP specification has a stable
+ * revision newer than MCP_SPEC_TARGET, or a lookup fails. Newer releases are listed without
+ * failing, since Dependabot opens those upgrades. Run weekly by .github/workflows/freshness.yml;
+ * `bun scripts/check-freshness.ts` locally.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,6 +20,7 @@ const SAME_MAJOR = new Set(["@types/node"]);
 type Manifest = { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
 
 const problems: string[] = [];
+const outdated: string[] = [];
 const deps = { ...(pkg as Manifest).dependencies, ...(pkg as Manifest).devDependencies };
 
 for (const name of Object.keys(deps).sort()) {
@@ -44,7 +46,7 @@ for (const name of Object.keys(deps).sort()) {
     : doc["dist-tags"].latest;
   const deprecated = doc.versions[installed]?.deprecated;
   if (deprecated) problems.push(`${name}@${installed} is deprecated: ${deprecated}`);
-  if (installed !== latest) problems.push(`${name}: ${installed} installed, ${latest} released`);
+  if (installed !== latest) outdated.push(`${name}: ${installed} installed, ${latest} released`);
 }
 
 const headers: Record<string, string> = { accept: "application/vnd.github+json" };
@@ -61,8 +63,11 @@ if (releases.ok) {
   problems.push(`GitHub releases answered ${releases.status}`);
 }
 
+if (outdated.length) console.log(`Newer releases (Dependabot upgrades these):\n${outdated.map((o) => `- ${o}`).join("\n")}`);
 if (problems.length) {
   console.error(problems.map((p) => `- ${p}`).join("\n"));
   process.exit(1);
 }
-console.log(`All direct dependencies current; MCP specification ${MCP_SPEC_TARGET} is the newest stable revision.`);
+console.log(
+  `No deprecated direct dependencies; MCP specification ${MCP_SPEC_TARGET} is the newest stable revision.`,
+);
