@@ -1,11 +1,12 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { HttpRequestError } from "viem";
+import { HttpRequestError, toHex } from "viem";
+import { mnemonicToAccount } from "viem/accounts";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resetChainRegistry } from "../src/core/chains.js";
 import { EvmError } from "../src/core/errors.js";
-import { getEndpointLabels, getEndpoints, redactSecrets } from "../src/core/rpc.js";
+import { getEndpointLabels, getEndpoints, redactSecrets, validateRpcOverrides } from "../src/core/rpc.js";
 import { getPublicClient, isAnswerNotFailure, setTransportProvider } from "../src/core/services/clients.js";
 
 describe("endpoints", () => {
@@ -37,10 +38,27 @@ describe("endpoints", () => {
     }
   });
 
+  test("an override with an empty entry is RPC_CONFIG_INVALID, at startup too", () => {
+    for (const value of [" , , ", "https://a.example,,https://b.example", "https://a.example,"]) {
+      expect(() => getEndpoints(8453, { EVM_RPC_8453: value }), value).toThrow(EvmError);
+      expect(() => validateRpcOverrides({ EVM_RPC_8453: value }), value).toThrow(/is empty/);
+    }
+    expect(() => validateRpcOverrides({ EVM_RPC_999999999: "not a url" })).toThrow(/EVM_RPC_999999999#1 is not a valid URL/);
+    expect(() => validateRpcOverrides({ EVM_RPC_8453: "https://a.example", EVM_RPC_X: "junk", EVM_RPC_1: "" })).not.toThrow();
+  });
+
   describe("chains-file endpoints", () => {
     const dir = mkdtempSync(join(tmpdir(), "evm-rpc-"));
     afterEach(() => resetChainRegistry({}));
     afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+    test("must be http or https", () => {
+      const path = join(dir, "ftp.json");
+      writeFileSync(path, JSON.stringify({
+        chains: [{ id: 777003, name: "Ftp", nativeCurrency: { name: "F", symbol: "F", decimals: 18 }, rpcUrls: ["ftp://files.example/rpc"] }],
+      }));
+      expect(() => resetChainRegistry({ EVM_CHAINS_FILE: path })).toThrow(/http or https/);
+    });
 
     test("are labelled by the file and redacted", () => {
       const path = join(dir, "chains.json");
@@ -89,6 +107,7 @@ describe("redactSecrets", () => {
       EVM_RPC_10: "https://user:PASSWORDSECRET0123456@OP-Node.example/a/../v2/PATHSECRET0123456789?apikey=QUERYSECRET01234567",
     };
     const normalized = new URL(keyed.EVM_RPC_10);
+    expect(redactSecrets(`fetch ${normalized.href} failed`, keyed)).toBe("fetch EVM_RPC_10#1 failed");
     normalized.username = "";
     normalized.password = "";
     expect(redactSecrets(`fetch ${normalized.href} failed`, keyed)).toBe("fetch EVM_RPC_10#1 failed");
@@ -106,6 +125,77 @@ describe("redactSecrets", () => {
     const malformed = { EVM_RPC_6: "https://r.example/v2/K100%zz?k=QQQQQQQQQQQQQQQQQQQQ" };
     expect(redactSecrets("q QQQQQQQQQQQQQQQQQQQQ", malformed)).toBe("q EVM_RPC_6#1");
     expect(redactSecrets("user USERNAMESECRET01234", { EVM_RPC_7: "https://USERNAMESECRET01234:@r.example/" })).toBe("user EVM_RPC_7#1");
+  });
+
+  test("matches a URL with userinfo after normalization, however short the password", () => {
+    // Node's fetch refuses a URL with credentials and quotes it, normalized, in the error.
+    const cases = [
+      "http://:ShortPass12@127.0.0.1:80/rpc",
+      "https://alice:S3cr3tPw!@rpc.example:443/v2/rpc",
+      "https://alice:S3cr3tPw!@rpc.example/a/../v2/rpc#frag",
+      "https://alice:my%20pass@rpc.example/rpc",
+    ];
+    for (const url of cases) {
+      const env = { EVM_RPC_1: url };
+      const normalized = new URL(url);
+      normalized.hash = "";
+      const out = redactSecrets(`Request cannot be constructed from a URL that includes credentials: ${normalized.href}`, env);
+      expect(out, url).toBe("Request cannot be constructed from a URL that includes credentials: EVM_RPC_1#1");
+    }
+    expect(redactSecrets("https://alice:S3cr3tPw!@rpc.example", { EVM_RPC_1: "https://alice:S3cr3tPw!@rpc.example/" })).toBe("EVM_RPC_1#1");
+    expect(redactSecrets("password ShortP leaked", { EVM_RPC_1: "https://u:ShortP@rpc.example/" })).toBe("password EVM_RPC_1#1 leaked");
+  });
+
+  test("matches the Basic token viem sends for a URL's userinfo", () => {
+    const env = { EVM_RPC_1: "http://rpcuser0123456789:SUPERS3CRETPASSWORD99@127.0.0.1:8545/rpc" };
+    const token = btoa("rpcuser0123456789:SUPERS3CRETPASSWORD99");
+    expect(redactSecrets(`Invalid credentials header: Basic ${token}`, env)).toBe("Invalid credentials header: Basic EVM_RPC_1#1");
+    const encoded = { EVM_RPC_1: "https://us%40er:p%40ss@rpc.example/" };
+    expect(redactSecrets(`Basic ${btoa("us@er:p@ss")}`, encoded)).toBe("Basic EVM_RPC_1#1");
+  });
+
+  test("matches a key-like path segment or query part in any case and at any length", () => {
+    const env = { EVM_RPC_8453: "http://127.0.0.1:8545/v2/A1B2C3D4E5F60718293A4B5C6D7E8F90" };
+    expect(redactSecrets("Invalid API key: a1b2c3d4e5f60718293a4b5c6d7e8f90", env)).toBe("Invalid API key: EVM_RPC_8453#1");
+    expect(redactSecrets("Cannot POST /v2/SHORTKEY123", { EVM_RPC_8453: "http://127.0.0.1:8545/v2/SHORTKEY123" })).toBe("Cannot POST /v2/EVM_RPC_8453#1");
+    const query = { EVM_RPC_1: "https://r.example/rpc?apikey=abc123def&SECRETQUERYNAME012345=1" };
+    expect(redactSecrets("404 /rpc?apikey=abc123def", query)).toBe("404 /rpc?apikey=EVM_RPC_1#1");
+    expect(redactSecrets("bad SECRETQUERYNAME012345", query)).toBe("bad EVM_RPC_1#1");
+    expect(redactSecrets("leaked abc%2fdefghijklmnopqrstuv", { EVM_RPC_1: "https://r.example/v2/abc%2Fdefghijklmnopqrstuv" })).toBe("leaked EVM_RPC_1#1");
+  });
+
+  test("matches a credential query value of any shape, and a key-like host label", () => {
+    const env = { EVM_RPC_1: "https://abcd1234efgh.rpc.example/rpc?apikey=secretvalue&chain=mainnet" };
+    expect(redactSecrets("bad secretvalue", env)).toBe("bad EVM_RPC_1#1");
+    expect(redactSecrets("host abcd1234efgh.rpc.example", env)).toBe("host EVM_RPC_1#1.rpc.example");
+    expect(redactSecrets("chain mainnet", env)).toBe("chain mainnet");
+  });
+
+  test("leaves route names in a keyed URL readable", () => {
+    const env = { EVM_RPC_11155420: "https://rpc.example/optimism-sepolia/v2/MYREALKEY1234567890" };
+    expect(redactSecrets('{"network": "optimism-sepolia", "block": 1}', env)).toBe('{"network": "optimism-sepolia", "block": 1}');
+    const versioned = { EVM_RPC_1: "https://rpc.example/ethereum-mainnet-v2/1234567890123456/MYREALKEY1234567890" };
+    expect(redactSecrets("on ethereum-mainnet-v2, count 1234567890123456", versioned)).toBe("on ethereum-mainnet-v2, count 1234567890123456");
+    expect(redactSecrets("key MYREALKEY1234567890", env)).toBe("key EVM_RPC_11155420#1");
+  });
+
+  test("matches secrets escaped for JSON or HTML, and either encoding of + and space", () => {
+    const env = { EVM_RPC_1: "https://r.example/rpc?a=1&apikey=SHORTKEY12" };
+    expect(redactSecrets('{"url":"https://r.example/rpc?a=1\\u0026apikey=SHORTKEY12"}', env)).not.toContain("SHORTKEY12");
+    expect(redactSecrets('{"url":"https:\\/\\/r.example\\/v2\\/SHORTKEY12"}', { EVM_RPC_1: "https://r.example/v2/SHORTKEY12" })).not.toContain("SHORTKEY12");
+    expect(redactSecrets("<p>502 for https://r.example/rpc?a=1&amp;apikey=SHORTKEY12</p>", env)).toBe("<p>502 for EVM_RPC_1#1</p>");
+    expect(redactSecrets("q aaaaaaaaaaaa%2Bbbbbbbbbbbbbbbbbbbbb", { EVM_RPC_1: "https://r.example/v2/rpc?k=aaaaaaaaaaaa+bbbbbbbbbbbbbbbbbbbb" })).toBe("q EVM_RPC_1#1");
+    expect(redactSecrets("q aaaaaaaaaaaa+bbbbbbbbbbbbbbbbbbbb", { EVM_RPC_1: "https://r.example/v2/rpc?k=aaaaaaaaaaaa%20bbbbbbbbbbbbbbbbbbbb" })).toBe("q EVM_RPC_1#1");
+    const etherscan = { ETHERSCAN_API_KEY: 'MYKEY+1234/5678=9"\\' };
+    expect(redactSecrets("https://api.etherscan.io/v2/api?apikey=MYKEY%2B1234%2F5678%3D9%22%5C", etherscan)).not.toContain("MYKEY");
+    expect(redactSecrets(JSON.stringify({ err: 'bad key MYKEY+1234/5678=9"\\' }), etherscan)).not.toContain("MYKEY");
+  });
+
+  test("matches the private key derived from EVM_MNEMONIC", () => {
+    const mnemonicOnly = { EVM_MNEMONIC: env.EVM_MNEMONIC };
+    expect(redactSecrets(`derived: ${key}`, mnemonicOnly)).toBe("derived: [redacted]");
+    const second = toHex(mnemonicToAccount(env.EVM_MNEMONIC, { accountIndex: 1 }).getHdKey().privateKey!);
+    expect(redactSecrets(second, { ...mnemonicOnly, EVM_ACCOUNT_INDEX: "1" })).toBe("[redacted]");
   });
 
   test("matches a mnemonic inside JSON-encoded text", () => {
@@ -159,6 +249,8 @@ describe("failover", () => {
     expect(isAnswerNotFailure(new Error("outer", { cause: Object.assign(new Error("inner"), { code: 3 }) }))).toBe(true);
     expect(isAnswerNotFailure(Object.assign(new Error("HTTP request failed. Status: 503"), { code: -32603 }))).toBe(false);
     expect(isAnswerNotFailure(new HttpRequestError({ url: "https://revert.finance/rpc", body: { method: "eth_call" }, status: 503 }))).toBe(false);
+    const unreachable = new HttpRequestError({ url: "https://rpc.revert.finance/v2/KEY", body: { method: "eth_call" }, cause: new Error("getaddrinfo ENOTFOUND rpc.revert.finance") });
+    expect(isAnswerNotFailure(unreachable)).toBe(false);
     const looped = new Error("a");
     looped.cause = new Error("b", { cause: looped });
     expect(isAnswerNotFailure(looped)).toBe(false);

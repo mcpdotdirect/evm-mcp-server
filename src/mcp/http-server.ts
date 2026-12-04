@@ -113,7 +113,13 @@ app.post("/mcp", async (req: Request, res: Response) => {
     });
 
     // Connect the transport to the server
-    await server.connect(transport);
+    try {
+      await server.connect(transport);
+    } catch (error) {
+      console.error(`Error connecting transport: ${redactSecrets(String(error))}`);
+      if (!res.headersSent) res.status(500).json({ error: "Internal server error" });
+      return;
+    }
     console.error("New transport connected to server");
   } else {
     // Invalid session ID provided
@@ -214,7 +220,7 @@ process.on('SIGINT', async () => {
   // Close all active transports
   for (const [sessionId, transport] of transports) {
     console.error(`Closing transport for session: ${sessionId}`);
-    await transport.close();
+    await transport.close().catch(error => console.error(`Error closing session ${sessionId}: ${redactSecrets(String(error))}`));
   }
   transports.clear();
 
@@ -226,7 +232,7 @@ process.on('SIGTERM', async () => {
 
   for (const [sessionId, transport] of transports) {
     console.error(`Closing transport for session: ${sessionId}`);
-    await transport.close();
+    await transport.close().catch(error => console.error(`Error closing session ${sessionId}: ${redactSecrets(String(error))}`));
   }
   transports.clear();
 
@@ -240,7 +246,7 @@ const httpServer = app.listen(PORT, HOST, () => {
   console.error(`Health check: http://${HOST_URL}/health`);
   console.error(`Protocol: MCP 2025-06-18 (Streamable HTTP)`);
 }).on('error', (err: Error) => {
-  console.error(`Server error: ${err}`);
+  console.error(`Server error: ${redactSecrets(String(err))}`);
   process.exit(1);
 });
 
