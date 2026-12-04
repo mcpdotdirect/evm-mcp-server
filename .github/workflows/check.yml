@@ -17,6 +17,12 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The built server and CLI run under Node, so check every Node version package.json supports.
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24, 26]
+    name: check (node ${{ matrix.node }})
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -25,7 +31,7 @@ jobs:
       # The HTTP tests also start the built server under Node.
       - uses: actions/setup-node@v7
         with:
-          node-version: 24
+          node-version: ${{ matrix.node }}
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun test
