@@ -3,18 +3,15 @@ import { z } from "zod";
 import { getSupportedNetworks } from "../core/chains.js";
 import { getEndpointLabels } from "../core/rpc.js";
 import * as services from "../core/services/index.js";
-import { isSigningEnabled } from "../core/signing.js";
-import { signingDisabledResult, SIGNING_DESCRIPTION_NOTE } from "./signing.js";
-import { type Address, type Hex, type Hash } from 'viem';
+import { type Address, type Hash } from 'viem';
 import { normalize } from 'viem/ens';
 import { withRedaction } from "./redaction.js";
 
 /**
  * Register all EVM-related tools with the MCP server
  *
- * SECURITY: Either EVM_PRIVATE_KEY or EVM_MNEMONIC environment variable must be set for write operations.
- * Private keys and mnemonics are never passed as tool arguments for security reasons.
- * Tools will use the configured wallet for all transactions.
+ * No tool signs or sends. A configured EVM_PRIVATE_KEY or EVM_MNEMONIC is only read for its address,
+ * by get_wallet_address and by get_allowance when no owner is given. Keys are never tool arguments.
  *
  * Configuration options:
  * - EVM_PRIVATE_KEY: Hex private key (with or without 0x prefix)
@@ -29,7 +26,7 @@ import { withRedaction } from "./redaction.js";
 export function registerEVMTools(mcpServer: McpServer) {
   const server = withRedaction(mcpServer);
   // Helpers are now imported from services/wallet.ts
-  const { getConfiguredPrivateKey, getWalletAddressFromKey, getConfiguredWallet } = services;
+  const { getWalletAddressFromKey, getConfiguredWallet } = services;
 
   // ============================================================================
   // WALLET INFORMATION TOOLS (Read-only)
@@ -755,119 +752,6 @@ export function registerEVMTools(mcpServer: McpServer) {
     }
   );
 
-  server.registerTool(
-    "write_contract",
-    {
-      description: "Execute state-changing functions on a smart contract. Automatically fetches ABI from block explorer if not provided (requires ETHERSCAN_API_KEY). Use this to call any write function on verified contracts. Requires wallet to be configured (via private key or mnemonic)." + SIGNING_DESCRIPTION_NOTE,
-      inputSchema: {
-        contractAddress: z.string().describe("The contract address"),
-        functionName: z.string().describe("Function name to call (e.g., 'mint', 'swap', 'stake', 'approve')"),
-        args: z.array(z.string()).optional().describe("Function arguments as strings (e.g., ['0xAddress', '1000000'])"),
-        value: z.string().optional().describe("ETH value to send with transaction in ether (e.g., '0.1' for payable functions)"),
-        abiJson: z.string().optional().describe("Full contract ABI as JSON string (optional - will auto-fetch verified contract ABI if not provided)"),
-        network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
-      annotations: {
-        title: "Write to Smart Contract",
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: false,
-        openWorldHint: true
-      }
-    },
-    async ({ contractAddress, functionName, args = [], value, abiJson, network = "ethereum" }) => {
-      if (!isSigningEnabled()) return signingDisabledResult("write_contract");
-      try {
-        const privateKey = getConfiguredPrivateKey();
-        const senderAddress = getWalletAddressFromKey();
-        const client = await services.getPublicClient(network);
-
-        let abi: any[] | undefined;
-        let functionAbi: any;
-
-        // If ABI is provided, use it
-        if (abiJson) {
-          try {
-            abi = services.parseABI(abiJson);
-            functionAbi = services.getFunctionFromABI(abi, functionName);
-          } catch (error) {
-            return {
-              content: [{
-                type: "text",
-                text: `Error parsing provided ABI: ${error instanceof Error ? error.message : String(error)}`
-              }],
-              isError: true
-            };
-          }
-        } else {
-          // Try to auto-fetch ABI from block explorer
-          try {
-            const fetchedAbi = await services.fetchContractABI(contractAddress as Address, network);
-            abi = services.parseABI(fetchedAbi);
-            functionAbi = services.getFunctionFromABI(abi, functionName);
-          } catch (fetchError) {
-            return {
-              content: [{
-                type: "text",
-                text: `Error: Could not auto-fetch ABI (${fetchError instanceof Error ? fetchError.message : String(fetchError)}). Please provide the contract ABI using the abiJson parameter, or use get_contract_abi to fetch it first.`
-              }],
-              isError: true
-            };
-          }
-        }
-
-        // Validate that this is not a view/pure function
-        if (functionAbi.stateMutability === 'view' || functionAbi.stateMutability === 'pure') {
-          return {
-            content: [{
-              type: "text",
-              text: `Error: Function '${functionName}' is a ${functionAbi.stateMutability} function and cannot modify state. Use read_contract instead.`
-            }],
-            isError: true
-          };
-        }
-
-        // Prepare write parameters
-        const writeParams: any = {
-          address: contractAddress as Address,
-          abi: [functionAbi],
-          functionName: functionName,
-          args: args as any
-        };
-
-        // Add value if provided (for payable functions)
-        if (value) {
-          const { parseEther } = await import('viem');
-          writeParams.value = parseEther(value);
-        }
-
-        // Execute the write operation
-        const txHash = await services.writeContract(privateKey, writeParams, network);
-
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              network,
-              contractAddress,
-              function: functionName,
-              args: args.length > 0 ? args : undefined,
-              value: value || undefined,
-              from: senderAddress,
-              txHash,
-              abiSource: abiJson ? 'provided' : 'auto-fetched',
-              message: "Transaction sent. Use get_transaction_receipt or wait_for_transaction to check confirmation."
-            }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error writing to contract: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
 
   server.registerTool(
     "multicall",
@@ -997,146 +881,8 @@ export function registerEVMTools(mcpServer: McpServer) {
   // TRANSFER TOOLS (Write operations)
   // ============================================================================
 
-  server.registerTool(
-    "transfer_native",
-    {
-      description: "Transfer native tokens (ETH, MATIC, etc.) to an address. Uses the configured wallet." + SIGNING_DESCRIPTION_NOTE,
-      inputSchema: {
-        to: z.string().describe("Recipient address or ENS name"),
-        amount: z.string().describe("Amount to send in ether (e.g., '0.5' for 0.5 ETH)"),
-        network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
-      annotations: {
-        title: "Transfer Native Tokens",
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: false,
-        openWorldHint: true
-      }
-    },
-    async ({ to, amount, network = "ethereum" }) => {
-      if (!isSigningEnabled()) return signingDisabledResult("transfer_native");
-      try {
-        const privateKey = getConfiguredPrivateKey();
-        const senderAddress = getWalletAddressFromKey();
-        const txHash = await services.transferETH(privateKey, to as Address, amount, network);
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              network,
-              from: senderAddress,
-              to,
-              amount,
-              txHash,
-              message: "Transaction sent. Use get_transaction_receipt to check confirmation."
-            }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error transferring native tokens: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
 
-  server.registerTool(
-    "transfer_erc20",
-    {
-      description: "Transfer ERC20 tokens to an address. Uses the configured wallet." + SIGNING_DESCRIPTION_NOTE,
-      inputSchema: {
-        tokenAddress: z.string().describe("The ERC20 token contract address"),
-        to: z.string().describe("Recipient address or ENS name"),
-        amount: z.string().describe("Amount to send (in token units, accounting for decimals)"),
-        network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
-      annotations: {
-        title: "Transfer ERC20 Tokens",
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: false,
-        openWorldHint: true
-      }
-    },
-    async ({ tokenAddress, to, amount, network = "ethereum" }) => {
-      if (!isSigningEnabled()) return signingDisabledResult("transfer_erc20");
-      try {
-        const privateKey = getConfiguredPrivateKey();
-        const senderAddress = getWalletAddressFromKey();
-        const result = await services.transferERC20(tokenAddress as Address, to as Address, amount, privateKey, network);
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              network,
-              tokenAddress,
-              from: senderAddress,
-              to,
-              amount: result.amount.formatted,
-              symbol: result.token.symbol,
-              decimals: result.token.decimals,
-              txHash: result.txHash,
-              message: "Transaction sent. Use get_transaction_receipt to check confirmation."
-            }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error transferring ERC20 tokens: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
 
-  server.registerTool(
-    "approve_token_spending",
-    {
-      description: "Approve a spender (contract) to spend tokens on your behalf. Required before interacting with DEXes, lending protocols, etc." + SIGNING_DESCRIPTION_NOTE,
-      inputSchema: {
-        tokenAddress: z.string().describe("The ERC20 token contract address"),
-        spenderAddress: z.string().describe("The address that will be allowed to spend tokens (usually a contract)"),
-        amount: z.string().describe("Amount to approve (in token units). Use '0' to revoke approval."),
-        network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
-      annotations: {
-        title: "Approve Token Spending",
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: false,
-        openWorldHint: true
-      }
-    },
-    async ({ tokenAddress, spenderAddress, amount, network = "ethereum" }) => {
-      if (!isSigningEnabled()) return signingDisabledResult("approve_token_spending");
-      try {
-        const privateKey = getConfiguredPrivateKey();
-        const senderAddress = getWalletAddressFromKey();
-        const txHash = await services.approveERC20(tokenAddress as Address, spenderAddress as Address, amount, privateKey, network);
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              network,
-              tokenAddress,
-              owner: senderAddress,
-              spender: spenderAddress,
-              approvalAmount: amount,
-              txHash,
-              message: "Approval transaction sent. Use get_transaction_receipt to check confirmation."
-            }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error approving token spending: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
 
   // ============================================================================
   // NFT TOOLS (Read-only)
@@ -1218,114 +964,6 @@ export function registerEVMTools(mcpServer: McpServer) {
       } catch (error) {
         return {
           content: [{ type: "text", text: `Error fetching ERC1155 balance: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
-
-  // ============================================================================
-  // MESSAGE SIGNING TOOLS (Write operations)
-  // ============================================================================
-
-  server.registerTool(
-    "sign_message",
-    {
-      description: "Sign an arbitrary message using the configured wallet. Useful for authentication (SIWE), meta-transactions, and off-chain signatures. The signature can be verified on-chain or off-chain." + SIGNING_DESCRIPTION_NOTE,
-      inputSchema: {
-        message: z.string().describe("The message to sign (plain text or hex-encoded data)")
-      },
-      annotations: {
-        title: "Sign Message",
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: true,
-        openWorldHint: false
-      }
-    },
-    async ({ message }) => {
-      if (!isSigningEnabled()) return signingDisabledResult("sign_message");
-      try {
-        const senderAddress = getWalletAddressFromKey();
-        const signature = await services.signMessage(message);
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              message,
-              signature,
-              signer: senderAddress,
-              messageType: "personal_sign"
-            }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error signing message: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
-
-  server.registerTool(
-    "sign_typed_data",
-    {
-      description: "Sign structured data (EIP-712) using the configured wallet. Used for gasless transactions, meta-transactions, permit signatures, and protocol-specific signatures. The signature follows the EIP-712 standard." + SIGNING_DESCRIPTION_NOTE,
-      inputSchema: {
-        domainJson: z.string().describe("EIP-712 domain as JSON string with fields: name, version, chainId, verifyingContract, salt (all optional)"),
-        typesJson: z.string().describe("EIP-712 types definition as JSON string (exclude EIP712Domain type - it's added automatically)"),
-        primaryType: z.string().describe("The primary type name (e.g., 'Mail', 'Permit', 'MetaTransaction')"),
-        messageJson: z.string().describe("The message data to sign as JSON string")
-      },
-      annotations: {
-        title: "Sign Typed Data (EIP-712)",
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: true,
-        openWorldHint: false
-      }
-    },
-    async ({ domainJson, typesJson, primaryType, messageJson }) => {
-      if (!isSigningEnabled()) return signingDisabledResult("sign_typed_data");
-      try {
-        const senderAddress = getWalletAddressFromKey();
-
-        // Parse JSON inputs
-        let domain, types, message;
-        try {
-          domain = JSON.parse(domainJson);
-          types = JSON.parse(typesJson);
-          message = JSON.parse(messageJson);
-        } catch (parseError) {
-          return {
-            content: [{
-              type: "text",
-              text: `Error parsing JSON inputs: ${parseError instanceof Error ? parseError.message : String(parseError)}`
-            }],
-            isError: true
-          };
-        }
-
-        const signature = await services.signTypedData(domain, types, primaryType, message);
-
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              domain,
-              types,
-              primaryType,
-              message,
-              signature,
-              signer: senderAddress,
-              messageType: "EIP-712"
-            }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error signing typed data: ${error instanceof Error ? error.message : String(error)}` }],
           isError: true
         };
       }

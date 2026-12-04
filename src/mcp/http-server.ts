@@ -4,7 +4,6 @@ import startServer from "./server.js";
 import express, { Request, Response } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { buildAllowedHostnames, formatHostForUrl, hostOriginGuard, isLoopbackHost, resolveBindHost } from "./security.js";
-import { isSigningEnabled } from "../core/signing.js";
 import { redactSecrets } from "../core/rpc.js";
 
 // Environment variables
@@ -29,9 +28,6 @@ if (!isLoopbackHost(HOST)) {
     "!".repeat(78),
     `WARNING: MCP_HOST=${HOST} exposes this server beyond localhost.`,
     "The HTTP transport has NO authentication. Anyone who can reach this port can call every tool.",
-    isSigningEnabled()
-      ? "Signing is ENABLED, so they can sign messages and move funds from the configured wallet."
-      : "Signing is disabled. If you enable it, they can also sign messages and move funds from the configured wallet.",
     "Never expose HTTP mode on a public or shared network. Put it behind an authenticating proxy instead.",
     `Accepted Host/Origin hostnames: ${Array.from(ALLOWED_HOSTNAMES).join(", ")} (extend with MCP_ALLOWED_HOSTS)`,
     "!".repeat(78),
