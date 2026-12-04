@@ -82,6 +82,12 @@ export const megaeth = defineChain({
       url: 'https://mega.etherscan.io',
     },
   },
+  contracts: {
+    multicall3: {
+      address: '0xcA11bde05977b3631167028862bE2a173976CA11',
+      blockCreated: 0,
+    },
+  },
 });
 
 export const megaethTestnet = defineChain({
@@ -101,6 +107,12 @@ export const megaethTestnet = defineChain({
     default: {
       name: 'MegaETH Testnet Explorer',
       url: 'https://testnet-mega.etherscan.io',
+    },
+  },
+  contracts: {
+    multicall3: {
+      address: '0xcA11bde05977b3631167028862bE2a173976CA11',
+      blockCreated: 0,
     },
   },
   testnet: true,
