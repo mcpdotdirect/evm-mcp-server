@@ -28,22 +28,32 @@ describe("tool output never carries a configured RPC URL", () => {
     expect(text).toContain("EVM_RPC_8453#1");
   });
 
-  test("get_chain_info reports endpoint labels, not URLs", async () => {
+  test("chains reports endpoint labels, not URLs", async () => {
+    const block = {
+      number: "0x10", hash: `0x${"ab".repeat(32)}`, parentHash: `0x${"cd".repeat(32)}`, timestamp: "0x6553f100",
+      gasUsed: "0x5208", gasLimit: "0x1c9c380", baseFeePerGas: "0x3b9aca00", miner: `0x${"11".repeat(20)}`,
+      transactions: [], nonce: "0x0000000000000000", difficulty: "0x0", extraData: "0x", logsBloom: `0x${"00".repeat(256)}`,
+      receiptsRoot: `0x${"00".repeat(32)}`, sha3Uncles: `0x${"00".repeat(32)}`, size: "0x1", stateRoot: `0x${"00".repeat(32)}`,
+      totalDifficulty: "0x0", transactionsRoot: `0x${"00".repeat(32)}`, uncles: [], mixHash: `0x${"00".repeat(32)}`,
+    };
+    const answers: Record<string, unknown> = { eth_chainId: "0x2105", eth_getBlockByNumber: block, eth_gasPrice: "0x3b9aca00", eth_maxPriorityFeePerGas: "0x1" };
     const up = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
       fetch: async (request) => {
         const body = (await request.json()) as { id: number; method: string };
-        const result = body.method === "eth_chainId" ? "0x2105" : "0x10";
-        return Response.json({ jsonrpc: "2.0", id: body.id, result });
+        return Response.json({ jsonrpc: "2.0", id: body.id, result: answers[body.method] ?? null });
       },
     });
     try {
       process.env.EVM_RPC_8453 = `http://127.0.0.1:${up.port}/v2/SECRETKEY123`;
       setTransportProvider();
       const client = await connectToolsClient();
-      const text = resultText(await client.callTool({ name: "get_chain_info", arguments: { network: "base" } }));
-      expect(JSON.parse(text)).toEqual({ network: "base", chainId: 8453, blockNumber: "16", rpc: ["EVM_RPC_8453#1"] });
+      const result = await client.callTool({ name: "chains", arguments: { chain: "base" } });
+      const structured = result.structuredContent as { meta: { endpoints: string[]; blockNumber: string } };
+      expect(structured.meta).toMatchObject({ chainId: 8453, blockNumber: "16", endpoints: ["EVM_RPC_8453#1"] });
+      expect(resultText(result)).toContain("Endpoints: EVM_RPC_8453#1.");
+      expect(JSON.stringify(result)).not.toContain("SECRETKEY123");
     } finally {
       up.stop(true);
     }

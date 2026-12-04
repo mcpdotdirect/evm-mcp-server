@@ -1,181 +1,25 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
-import { getSupportedNetworks } from "../core/chains.js";
-import { getEndpointLabels } from "../core/rpc.js";
 import * as services from "../core/services/index.js";
 import { type Address, type Hash } from 'viem';
 import { normalize } from 'viem/ens';
 import { withRedaction } from "./redaction.js";
+import { registerCoreTool } from "./register.js";
+import { chainsTool } from "../core/tools/chains.js";
 
 /**
- * Register all EVM-related tools with the MCP server
+ * Registers every tool. Tools moved to the 3.0 contract live in src/core/tools and are
+ * registered through registerCoreTool; the rest are v2 tools awaiting their 3.0 replacement.
  *
- * No tool signs or sends. A configured EVM_PRIVATE_KEY or EVM_MNEMONIC is only read for its address,
- * by get_wallet_address and by get_allowance when no owner is given. Keys are never tool arguments.
- *
- * Configuration options:
- * - EVM_PRIVATE_KEY: Hex private key (with or without 0x prefix)
- * - EVM_MNEMONIC: BIP-39 mnemonic phrase (12 or 24 words)
- * - EVM_ACCOUNT_INDEX: Optional account index for HD wallet derivation (default: 0)
- *
- * All tools that accept addresses also support ENS names (e.g., 'vitalik.eth').
- * ENS names are automatically resolved to addresses using the Ethereum Name Service.
- *
- * @param server The MCP server instance
+ * No tool signs or sends. A configured EVM_PRIVATE_KEY or EVM_MNEMONIC is only read for its
+ * address, by get_allowance when no owner is given. Keys are never tool arguments. Tools that
+ * accept addresses also take ENS names, resolved on Ethereum mainnet.
  */
 export function registerEVMTools(mcpServer: McpServer) {
   const server = withRedaction(mcpServer);
-  // Helpers are now imported from services/wallet.ts
-  const { getWalletAddressFromKey, getConfiguredWallet } = services;
+  const { getConfiguredWallet } = services;
 
-  // ============================================================================
-  // WALLET INFORMATION TOOLS (Read-only)
-  // ============================================================================
-
-  server.registerTool(
-    "get_wallet_address",
-    {
-      description: "Get the address of the configured wallet. Use this to verify which wallet is active.",
-      inputSchema: z.object({}),
-      annotations: {
-        title: "Get Wallet Address",
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false
-      }
-    },
-    async () => {
-      try {
-        const address = getWalletAddressFromKey();
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              address,
-              message: "This is the wallet that will be used for all transactions"
-            }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
-
-  // ============================================================================
-  // NETWORK INFORMATION TOOLS (Read-only)
-  // ============================================================================
-
-  server.registerTool(
-    "get_chain_info",
-    {
-      description: "Get information about an EVM network: chain ID, current block number, and which RPC endpoints it uses (by label; URLs are never shown)",
-      inputSchema: z.object({
-        network: z.string().optional().describe("Network name (e.g., 'ethereum', 'optimism', 'arbitrum', 'base') or chain ID. Defaults to Ethereum mainnet.")
-      }),
-      annotations: {
-        title: "Get Chain Info",
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true
-      }
-    },
-    async ({ network = "ethereum" }) => {
-      try {
-        const chainId = await services.getChainId(network);
-        const blockNumber = await services.getBlockNumber(network);
-        const rpc = getEndpointLabels(network);
-
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({ network, chainId, blockNumber: blockNumber.toString(), rpc }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error fetching chain info: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
-
-  server.registerTool(
-    "get_supported_networks",
-    {
-      description: "Get a list of all supported EVM networks",
-      inputSchema: z.object({}),
-      annotations: {
-        title: "Get Supported Networks",
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: false
-      }
-    },
-    async () => {
-      try {
-        const networks = getSupportedNetworks();
-        return {
-          content: [{ type: "text", text: JSON.stringify({ supportedNetworks: networks }, null, 2) }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
-
-  server.registerTool(
-    "get_gas_price",
-    {
-      description: "Get current gas prices (base fee, standard, and fast) for a network",
-      inputSchema: z.object({
-        network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      }),
-      annotations: {
-        title: "Get Gas Prices",
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: false,
-        openWorldHint: true
-      }
-    },
-    async ({ network = "ethereum" }) => {
-      try {
-        const client = await services.getPublicClient(network);
-        const [baseFee, priorityFee] = await Promise.all([
-          client.getGasPrice(),
-          client.estimateMaxPriorityFeePerGas()
-        ]);
-
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              network,
-              baseFeePerGas: baseFee.toString(),
-              priorityFeePerGas: priorityFee?.toString() || "N/A",
-              currency: "wei"
-            }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error fetching gas prices: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
+  registerCoreTool(server, chainsTool);
 
   // ============================================================================
   // ENS TOOLS (Read-only)
@@ -263,74 +107,6 @@ export function registerEVMTools(mcpServer: McpServer) {
       } catch (error) {
         return {
           content: [{ type: "text", text: `Error looking up ENS name: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
-
-  // ============================================================================
-  // BLOCK TOOLS (Read-only)
-  // ============================================================================
-
-  server.registerTool(
-    "get_block",
-    {
-      description: "Get block details by block number or hash",
-      inputSchema: z.object({
-        blockIdentifier: z.string().describe("Block number (as string) or block hash"),
-        network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      }),
-      annotations: {
-        title: "Get Block",
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true
-      }
-    },
-    async ({ blockIdentifier, network = "ethereum" }) => {
-      try {
-        let block;
-        if (blockIdentifier.startsWith("0x") && blockIdentifier.length === 66) {
-          // It's a hash
-          block = await services.getBlockByHash(blockIdentifier as Hash, network);
-        } else {
-          // It's a number
-          block = await services.getBlockByNumber(parseInt(blockIdentifier), network);
-        }
-        return { content: [{ type: "text", text: services.helpers.formatJson(block) }] };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error fetching block: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
-
-  server.registerTool(
-    "get_latest_block",
-    {
-      description: "Get the latest block from the network",
-      inputSchema: z.object({
-        network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      }),
-      annotations: {
-        title: "Get Latest Block",
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: false,
-        openWorldHint: true
-      }
-    },
-    async ({ network = "ethereum" }) => {
-      try {
-        const block = await services.getLatestBlock(network);
-        return { content: [{ type: "text", text: services.helpers.formatJson(block) }] };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error fetching latest block: ${error instanceof Error ? error.message : String(error)}` }],
           isError: true
         };
       }
@@ -752,7 +528,6 @@ export function registerEVMTools(mcpServer: McpServer) {
     }
   );
 
-
   server.registerTool(
     "multicall",
     {
@@ -876,13 +651,6 @@ export function registerEVMTools(mcpServer: McpServer) {
       }
     }
   );
-
-  // ============================================================================
-  // TRANSFER TOOLS (Write operations)
-  // ============================================================================
-
-
-
 
   // ============================================================================
   // NFT TOOLS (Read-only)

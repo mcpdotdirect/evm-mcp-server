@@ -37,8 +37,8 @@ describe("HTTP server defaults", () => {
       try {
         expect(client.getNegotiatedProtocolVersion()).toBe(era === "modern" ? "2026-07-28" : "2025-11-25");
         const { tools } = await client.listTools();
-        expect(tools.length).toBe(19);
-        const result = await client.callTool({ name: "get_supported_networks", arguments: {} });
+        expect(tools.length).toBe(14);
+        const result = await client.callTool({ name: "chains", arguments: {} });
         expect(result.isError).toBeFalsy();
       } finally {
         await client.close();
@@ -51,7 +51,7 @@ describe("HTTP server defaults", () => {
     expect(init.status).toBe(200);
     expect(init.headers["mcp-session-id"]).toBeUndefined();
     const list = await postMcp(server.port, { jsonrpc: "2.0", id: 2, method: "tools/list" });
-    expect(rpcMessage(list.body).result.tools.length).toBe(19);
+    expect(rpcMessage(list.body).result.tools.length).toBe(14);
     for (const method of ["GET", "DELETE"]) {
       expect((await httpRequest({ port: server.port, method, path: "/mcp" })).status, method).toBe(405);
     }

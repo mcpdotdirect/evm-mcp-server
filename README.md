@@ -6,7 +6,7 @@
 ![MCP](https://img.shields.io/badge/MCP-1.22.0+-blue)
 ![Viem](https://img.shields.io/badge/Viem-2.39.3+-green)
 
-A comprehensive Model Context Protocol (MCP) server that provides blockchain services across 60+ EVM-compatible networks. This server enables AI agents to interact with Ethereum, Optimism, Arbitrum, Base, Polygon, and many other EVM chains with a unified interface through 19 tools and 3 AI-guided prompts.
+A comprehensive Model Context Protocol (MCP) server that provides blockchain services across 60+ EVM-compatible networks. This server enables AI agents to interact with Ethereum, Optimism, Arbitrum, Base, Polygon, and many other EVM chains with a unified interface through 14 tools and 3 AI-guided prompts.
 
 ## 📋 Contents
 
@@ -202,7 +202,7 @@ The mnemonic option supports hierarchical deterministic (HD) wallet derivation:
 - `EVM_ACCOUNT_INDEX` allows you to derive different accounts from the same mnemonic
 - Default account index is 0 (first account)
 
-**The wallet is only read for its address**, by `get_wallet_address` and by `get_allowance` when no owner is given. v3 does not sign or send: v2's six signing tools are removed, and a sending path with human confirmation and a mandatory spending policy is planned (see `docs/v3-design.md`).
+**The wallet is only read for its address**, by `get_allowance` when no owner is given. v3 does not sign or send: v2's six signing tools are removed, and a sending path with human confirmation and a mandatory spending policy is planned (see `docs/v3-design.md`).
 
 ⚠️ **Key handling**:
 
@@ -490,21 +490,15 @@ console.log(result);
 
 ### Tools
 
-The server provides 19 focused MCP tools for agents. **All tools that accept address parameters support both Ethereum addresses and ENS names.**
+The server provides 14 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-design.md`). **All tools that accept address parameters support both Ethereum addresses and ENS names.**
 
-#### Wallet Information
+#### Chains
 
-| Tool Name            | Description                                                     | Key Parameters |
-| -------------------- | --------------------------------------------------------------- | -------------- |
-| `get_wallet_address` | Get the address of the configured wallet (from EVM_PRIVATE_KEY or EVM_MNEMONIC) | none           |
+| Tool Name | Description | Key Parameters |
+| --------- | ----------- | -------------- |
+| `chains`  | Without `chain`, lists supported chains (filter with `query`, page with `limit` and `offset`). With `chain`, its head block, gas price, transfer cost and RPC endpoint labels. With `block` too, that block by number, hash or tag | `chain`, `block`, `query` |
 
-#### Network Information
-
-| Tool Name                | Description                         | Key Parameters |
-| ------------------------ | ----------------------------------- | -------------- |
-| `get_chain_info`         | Get network information             | `network`      |
-| `get_supported_networks` | List all supported EVM networks     | none           |
-| `get_gas_price`          | Get current gas prices on a network | `network`      |
+`chains` answers in the 3.0 format: the text is a short summary, and `structuredContent` carries the data plus a `meta` object (chain id, block number and hash, endpoint labels). Amounts are `{raw, decimals, formatted}`, and an error carries `{code, message, next, retriable}`.
 
 #### ENS Services
 
@@ -517,8 +511,6 @@ The server provides 19 focused MCP tools for agents. **All tools that accept add
 
 | Tool Name                 | Description                       | Key Parameters                          |
 | ------------------------- | --------------------------------- | --------------------------------------- |
-| `get_block`               | Get block data                    | `blockNumber` or `blockHash`, `network` |
-| `get_latest_block`        | Get latest block data             | `network`                               |
 | `get_transaction`         | Get transaction details           | `txHash`, `network`                     |
 | `get_transaction_receipt` | Get transaction receipt with logs | `txHash`, `network`                     |
 | `wait_for_transaction`    | Wait for transaction confirmation | `txHash`, `confirmations`, `network`    |

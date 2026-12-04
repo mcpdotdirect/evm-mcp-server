@@ -72,7 +72,7 @@ If transaction failed, investigate:
 
 ### 4. Gas Analysis
 - Calculate gas cost: gasUsed * gasPrice
-- Compare to current gas prices (call \`get_gas_price\`)
+- Compare to current gas prices (call \`chains\` with the chain)
 - Assess if overpaid or underpaid
 
 ## Output Format

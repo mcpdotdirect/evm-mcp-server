@@ -78,8 +78,8 @@ describe("packaged CLI", () => {
         await client.connect(new StdioClientTransport({ command: "node", args: ["bin/cli.js"], stderr: "pipe" }));
         expect(client.getProtocolEra()).toBe(era);
         expect(client.getServerVersion()).toEqual(expect.objectContaining(SERVER_INFO));
-        expect((await client.listTools()).tools).toHaveLength(19);
-        const result = await client.callTool({ name: "get_supported_networks", arguments: {} });
+        expect((await client.listTools()).tools).toHaveLength(14);
+        const result = await client.callTool({ name: "chains", arguments: {} });
         expect(result.isError).toBeFalsy();
         expect((await client.readResource({ uri: "evm://networks" })).contents.length).toBeGreaterThan(0);
         expect((await client.listPrompts()).prompts).toHaveLength(3);

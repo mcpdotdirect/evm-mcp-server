@@ -31,7 +31,11 @@ const fixture: ToolFixture = {
   tool,
   args,
   calls,
-  output: { isError: Boolean(result.isError), text: resultText(result) },
+  output: {
+    isError: Boolean(result.isError),
+    text: resultText(result),
+    ...(result.structuredContent === undefined ? {} : { structuredContent: result.structuredContent }),
+  },
 };
 const path = join(TOOL_FIXTURE_DIR, `${name}.json`);
 writeFileSync(path, `${scrub(JSON.stringify(fixture, null, 2))}\n`);

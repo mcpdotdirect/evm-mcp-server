@@ -9,6 +9,6 @@
   "calls": [],
   "output": {
     "isError": true,
-    "text": "Error fetching balance: Unsupported network: ethreum. Use a chain id or a name from get_supported_networks, or add the chain to the JSON file named by EVM_CHAINS_FILE"
+    "text": "Error fetching balance: Unsupported network: ethreum. Use a chain id or a name that the chains tool lists, or add the chain to the JSON file named by EVM_CHAINS_FILE"
   }
 }
