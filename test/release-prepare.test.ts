@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { nextVersion, setVersion } from "../scripts/release-prepare.js";
+import { checkTags, nextVersion, setVersion } from "../scripts/release-prepare.js";
 
 describe("nextVersion", () => {
   test("bumps a release version", () => {
@@ -36,5 +36,21 @@ describe("setVersion", () => {
 
   test("throws instead of silently doing nothing when the line is formatted differently", () => {
     expect(() => setVersion(pkg.replace('"version": "2.0.4"', '"version":"2.0.4"'), "2.0.4", "2.0.5")).toThrow("Could not find");
+  });
+});
+
+describe("checkTags", () => {
+  const tags = (...names: string[]) => (tag: string) => names.includes(tag);
+
+  test("passes when the current tag exists and the new one doesn't", () => {
+    expect(() => checkTags("2.0.4", "2.0.5", tags("v2.0.3", "v2.0.4"))).not.toThrow();
+  });
+
+  test("fails when the current version's tag hasn't been fetched", () => {
+    expect(() => checkTags("2.0.4", "2.0.5", tags("v2.0.3"))).toThrow("git fetch --tags");
+  });
+
+  test("fails when the new version is already tagged", () => {
+    expect(() => checkTags("2.0.4", "2.0.5", tags("v2.0.4", "v2.0.5"))).toThrow("v2.0.5 already exists");
   });
 });

@@ -3,16 +3,17 @@ name: Release and Publish
 # Releases are prepared in an ordinary PR (`bun run release:prepare <patch|minor|major|x.y.z>`
 # bumps package.json and writes CHANGELOG.md and RELEASE_NOTES.md). After it merges, pushing
 # a v<version> tag runs this workflow, which never pushes to the repository.
+#
+# Only repository admins can create, move or delete v* tags (tag ruleset), and the publish job
+# runs in the npm-release environment, which only deploys from v* tags. npm's trusted publisher
+# is bound to that environment, so a branch or an unprotected ref can't mint a publish token.
 on:
   push:
     tags:
       - 'v*'
+  # Re-run a release by dispatching on its tag (Use workflow from: the tag), not on a branch.
   workflow_dispatch:
     inputs:
-      tag:
-        description: 'Existing tag to release, e.g. v2.0.5'
-        required: true
-        type: string
       dist_tag:
         description: 'npm dist-tag (defaults to latest, or next for a prerelease)'
         required: false
@@ -21,48 +22,63 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
-  release-and-publish:
+  # Everything that runs repository or dependency code happens here, without id-token or
+  # contents: write. It hands the packed tarball and release notes to the jobs below.
+  verify:
     runs-on: ubuntu-latest
-    permissions:
-      contents: write # create the GitHub release
-      id-token: write # npm trusted publishing (OIDC), which also signs provenance
-    env:
-      TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
-      DIST_TAG_INPUT: ${{ inputs.dist_tag }}
+    outputs:
+      name: ${{ steps.check.outputs.name }}
+      version: ${{ steps.check.outputs.version }}
+      dist_tag: ${{ steps.check.outputs.dist_tag }}
+      tarball: ${{ steps.pack.outputs.tarball }}
     steps:
+      # No ref: checkout uses github.ref and github.sha, and fails if the tag has moved since the run started.
       - name: Checkout tag
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: refs/tags/${{ env.TAG }}
-          fetch-depth: 0 # the tag check below needs main's history
+          fetch-depth: 0 # the mainline check below needs main's history
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '26' # trusted publishing needs npm 11.5.1+ and Node 22.14+
-          registry-url: 'https://registry.npmjs.org'
+          node-version: '26'
           package-manager-cache: false
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: latest
 
       - name: Check the tag matches package.json
+        id: check
+        env:
+          DIST_TAG_INPUT: ${{ inputs.dist_tag }}
         run: |
-          # Tags aren't covered by the ruleset on main, so only release commits that are on main.
-          if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "::error::$TAG points at a commit that is not on main. Tag the release PR's merge commit."
+          if [ "$GITHUB_REF_TYPE" != tag ]; then
+            echo "::error::Run this workflow on a v* tag, not on the $GITHUB_REF_NAME branch."
             exit 1
           fi
+          TAG="$GITHUB_REF_NAME"
+          # First-parent only, so a commit from inside a merged PR (before its review fixes) can't be released.
+          # No grep -q: exiting at the first match would SIGPIPE rev-list and fail the pipeline under pipefail.
+          if ! git rev-list --first-parent origin/main | grep -xF "$(git rev-parse HEAD)" >/dev/null; then
+            echo "::error::$TAG does not point at a commit on main's mainline. Tag the release PR's merge commit."
+            exit 1
+          fi
+          NAME=$(node -p "require('./package.json').name")
           VERSION=$(node -p "require('./package.json').version")
           if [ "$TAG" != "v$VERSION" ]; then
             echo "::error::Tag $TAG does not match package.json version $VERSION. Prepare the release with bun run release:prepare and tag its merge commit."
             exit 1
           fi
-          if ! head -n 1 RELEASE_NOTES.md 2>/dev/null | grep -qF "[$VERSION]"; then
+          NOTES_HEADER=$(head -n 1 RELEASE_NOTES.md 2>/dev/null || true)
+          if [[ "$NOTES_HEADER" != *"[$VERSION]"* ]]; then
             echo "::error::RELEASE_NOTES.md is not for $VERSION. Run bun run release:prepare in the release PR."
             exit 1
           fi
@@ -73,9 +89,16 @@ jobs:
           else
             DIST_TAG=latest
           fi
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "DIST_TAG=$DIST_TAG" >> "$GITHUB_ENV"
-          echo "Releasing $VERSION with npm dist-tag $DIST_TAG"
+          if [[ ! "$DIST_TAG" =~ ^[A-Za-z][A-Za-z0-9._-]{0,63}$ ]]; then
+            echo "::error::Invalid npm dist-tag. Use a letter followed by letters, digits, dots, dashes or underscores."
+            exit 1
+          fi
+          {
+            echo "name=$NAME"
+            echo "version=$VERSION"
+            echo "dist_tag=$DIST_TAG"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $NAME@$VERSION with npm dist-tag $DIST_TAG"
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
@@ -86,23 +109,86 @@ jobs:
       - name: Build project
         run: bun run build && bun run build:http
 
+      - name: Pack
+        id: pack
+        run: |
+          mkdir release
+          TARBALL=$(npm pack --pack-destination release --json | node -p "JSON.parse(require('fs').readFileSync(0, 'utf8'))[0].filename")
+          cp RELEASE_NOTES.md release/
+          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+
+      - name: Upload release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: release/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Publishes the tarball verify built. No checkout and no install, so the only code that runs
+  # with the OIDC token is npm itself and the pinned setup-node and download-artifact actions.
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: npm-release
+    permissions:
+      id-token: write # npm trusted publishing (OIDC), which also signs provenance
+    steps:
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26' # trusted publishing needs npm 11.5.1+ and Node 22.14+
+          registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
+
+      - name: Download release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+
       # No token: npm exchanges the job's OIDC identity for a short-lived publish
       # credential and adds provenance automatically. Skipped when this version is
       # already on npm, so a re-run after a failed release step can finish the job.
       - name: Publish to npm
+        env:
+          NAME: ${{ needs.verify.outputs.name }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          DIST_TAG: ${{ needs.verify.outputs.dist_tag }}
+          TARBALL: ${{ needs.verify.outputs.tarball }}
         run: |
-          NAME=$(node -p "require('./package.json').name")
           if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
-            echo "$NAME@$VERSION is already on npm, skipping publish"
+            echo "::notice::$NAME@$VERSION is already on npm, so publish is skipped and its dist-tags are left as they are."
           else
-            npm publish --access public --tag "$DIST_TAG"
+            npm publish "release/$TARBALL" --access public --tag "$DIST_TAG" --ignore-scripts
           fi
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+  release:
+    needs: [verify, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub release
+    steps:
+      - name: Download release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          tag_name: ${{ env.TAG }}
-          name: Release ${{ env.TAG }}
-          body_path: RELEASE_NOTES.md
-          prerelease: ${{ contains(env.VERSION, '-') }}
-          token: ${{ secrets.GITHUB_TOKEN }}
+          name: release
+          path: release
+
+      # Skipped when the release exists, so a re-run never overwrites edits made to it.
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::notice::Release $TAG already exists, leaving it as it is."
+            exit 0
+          fi
+          PRERELEASE=()
+          if [[ "$VERSION" == *-* ]]; then
+            PRERELEASE=(--prerelease)
+          fi
+          gh release create "$TAG" --verify-tag --title "Release $TAG" --notes-file release/RELEASE_NOTES.md "${PRERELEASE[@]}"
