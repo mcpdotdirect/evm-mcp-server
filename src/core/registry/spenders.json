@@ -1,0 +1,44 @@
+{
+  "note": "Curated, well-known spender contracts, so an approval can name a trusted counterparty instead of a bare address. Compiled from Uniswap's official deployment docs; each entry cites its source. A match only labels a spender; it never relaxes a warning.",
+  "spenders": [
+    {
+      "name": "Uniswap Permit2",
+      "address": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
+      "allChains": true,
+      "exceptChains": [
+        324
+      ],
+      "source": "https://docs.uniswap.org/contracts/permit2/overview"
+    },
+    {
+      "name": "Uniswap Permit2",
+      "chainId": 324,
+      "address": "0x0000000000225e31D15943971F47aD3022F714Fa",
+      "source": "https://docs.uniswap.org/contracts/permit2/overview"
+    },
+    {
+      "name": "Uniswap Universal Router",
+      "chainId": 1,
+      "address": "0x66a9893cC07D91D95644AEDD05D03f95e1dBA8Af",
+      "source": "https://docs.uniswap.org/contracts/v3/reference/deployments/ethereum-deployments"
+    },
+    {
+      "name": "Uniswap SwapRouter02",
+      "chainId": 1,
+      "address": "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45",
+      "source": "https://docs.uniswap.org/contracts/v3/reference/deployments/ethereum-deployments"
+    },
+    {
+      "name": "Uniswap Universal Router",
+      "chainId": 8453,
+      "address": "0x6fF5693b99212Da76ad316178A184AB56D299b43",
+      "source": "https://docs.uniswap.org/contracts/v3/reference/deployments/base-deployments"
+    },
+    {
+      "name": "Uniswap SwapRouter02",
+      "chainId": 8453,
+      "address": "0x2626664c2603336E57B271c5C0b26F421741e481",
+      "source": "https://docs.uniswap.org/contracts/v3/reference/deployments/base-deployments"
+    }
+  ]
+}

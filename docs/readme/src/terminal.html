@@ -2,8 +2,9 @@
 <!--
   Source for docs/readme/terminal.png (the "What it looks like" example).
   The command and its output are a real run of `evm-cli prepare` against a public
-  Ethereum RPC; the text is reproduced verbatim, nothing is invented. Re-run the
-  command and paste the fresh output here if the block or fee need refreshing.
+  Ethereum RPC, confirming an unlimited USDC approval on purpose; the text is
+  reproduced verbatim, nothing is invented. Re-run the command and paste the fresh
+  output here if the block or fee need refreshing.
   Rendered to PNG at 2x with Playwright headless Chromium via render.mjs.
 
   On-brand with mcp.direct (terminal.css, dark): a bordered code block with no
@@ -61,12 +62,17 @@
       <div class="term">
 <pre><span class="prompt">$</span> evm-cli prepare --chain ethereum --from vitalik.eth --kind approve <span class="cont">\</span>
     --token 0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48 <span class="cont">\</span>
-    --spender 0x000000000022D473030F116dDEE9F6B43aC78BA3 --amount unlimited
+    --spender 0x000000000022D473030F116dDEE9F6B43aC78BA3 <span class="cont">\</span>
+    --amount unlimited --confirm-unlimited true
 
-<span class="warn">This is an unlimited approval: 0x000000000022D473030F116dDEE9F6B43aC78BA3 can move all of the sender's "USDC" (0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48), now and later, until the approval is revoked.</span>
-Prepared for "vitalik.eth" (0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045) to let 0x000000000022D473030F116dDEE9F6B43aC78BA3 spend an unlimited amount of "USDC" (0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48) [115792089237316195423570985008687907853269984665640564039457584007913129639935 base units], on Ethereum (chain 1).
-The node's gas estimate at block 26,557,645 on Ethereum did not revert: about 56,650 gas, up to 0.0000454962091452 ETH at current fees. Its effects were not simulated. <span class="note">Nothing was signed or sent.</span>
-<span class="dim">To sign it from 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045: open the EIP-681 link in a wallet with that account selected, run the cast command with an RPC URL and a signer such as --ledger, or load the Safe Transaction Builder file in the Safe app. The wallet sets the nonce and gas limit; the raw fields are in the result.</span></pre>
+<span class="warn">Warning: this unlimited approval lets Uniswap Permit2 (0x000000...8BA3) move ALL of the holder's USDC, now and in future, until the approval is removed. This is a common way wallets are drained.</span>
+A safer option is a capped approval for only the amount needed now; call prepare again with that amount, or amount 0 to remove an approval later.
+Let Uniswap Permit2 (0x000000...8BA3) spend an unlimited amount of USDC, on Ethereum.
+Checked for obvious errors at block 26,559,315 on Ethereum: it would not fail right now, but it was not simulated, so this is not a guarantee of what it does.
+The network fee is about 0.00015719046597155 ETH, paid from the sending account, which needs ETH to cover it.
+<span class="note">Nothing has been signed; "vitalik.eth" (0xd8dA6B...6045) approves this in their own wallet.</span>
+Before approving, the wallet should show: on Ethereum, token USDC, spender Uniswap Permit2 (0x000000...8BA3), unlimited amount, from "vitalik.eth" (0xd8dA6B...6045). If anything differs, reject it.
+<span class="dim">To approve, open this link in the person's own wallet: ethereum:0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48@1/approve?address=0x000000000022D473030F116dDEE9F6B43aC78BA3&amp;uint256=115792089237316195423570985008687907853269984665640564039457584007913129639935 If it does not open, an approval cannot be made from a wallet's approvals screen; use the app's own approve button for Uniswap Permit2 (0x000000...8BA3).</span></pre>
       </div>
     </div>
   </body>

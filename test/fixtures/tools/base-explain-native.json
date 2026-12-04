@@ -254,7 +254,7 @@
   ],
   "output": {
     "isError": false,
-    "text": "Transaction 0x7e7d14f7cf83b7f683b06024842be8d60a16ca511b7c8eea4d082487f0317833 succeeded at block 23,000,000 on Base: 0xF88a055732FbA525073beDE9EbdF76F6051B07D9 sent 0 ETH to 0xF88a055732FbA525073beDE9EbdF76F6051B07D9. Fee 0.000008830947920092 ETH (21,000 gas).\nNo token transfers or approvals were logged. Native transfers made inside contract calls are not shown.",
+    "text": "This transaction went through on Base. It sent 0 ETH to 0xF88a055732FbA525073beDE9EbdF76F6051B07D9.\nNo token transfers or approvals were logged. Native transfers made inside contract calls are not shown.\nThe network fee was about 0.000008830947920092 ETH.",
     "structuredContent": {
       "hash": "0x7e7d14f7cf83b7f683b06024842be8d60a16ca511b7c8eea4d082487f0317833",
       "status": "success",

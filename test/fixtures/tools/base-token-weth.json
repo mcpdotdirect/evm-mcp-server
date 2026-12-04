@@ -139,12 +139,13 @@
   ],
   "output": {
     "isError": false,
-    "text": "\"WETH\" (0x4200000000000000000000000000000000000006) on Base is \"Wrapped Ether\", with 18 decimals and a total supply of 303,579.891860849272426252 \"WETH\", at block 65,870,000 on Base. Verified on sourcify as \"WETH9\".",
+    "text": "WETH (on Uniswap's token list) on Base. It reports the name \"Wrapped Ether\". Its code is published, verified on sourcify as \"WETH9\". It has 18 decimals and a total supply of 303,579.891860849272426252. Read at block 65,870,000 on Base. A name alone proves nothing about what a token is or does.",
     "structuredContent": {
       "address": "0x4200000000000000000000000000000000000006",
       "name": "Wrapped Ether",
       "symbol": "WETH",
       "decimals": 18,
+      "onTokenList": true,
       "totalSupply": {
         "raw": "303579891860849272426252",
         "decimals": 18,

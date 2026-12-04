@@ -9,7 +9,8 @@ import { getChain } from '../chains.js';
 import { verifiedFunctions, type SourceProvider } from '../explorers.js';
 import { getPublicClient } from '../services/clients.js';
 import { decodedRevert, EvmError, toEvmError } from '../errors.js';
-import { amount, grouped, onchainText, tokenLabel, type Amount, type ToolResult } from '../output.js';
+import { amount, grouped, MAX_SYMBOL, onchainText, type Amount, type ToolResult } from '../output.js';
+import { shortAddress, tokenShortLabel } from '../registry.js';
 import { defineTool, READ_ONLY } from '../tool.js';
 import { pinBlock, readEach, type Pinned } from './pinned.js';
 import { fields, jsonValue, type Cut } from './read.js';
@@ -123,21 +124,31 @@ async function tokenInfo(pinned: Pinned, tokens: Address[]): Promise<Map<string,
   ]));
   return new Map(tokens.map((address, index) => {
     const [symbol, decimals] = answers.slice(index * 2, index * 2 + 2) as [string?, number?];
+    // The raw symbol; eventText sanitizes it once, at the symbol cap, when it names the token.
     return [address.toLowerCase(), {
-      ...(typeof symbol === 'string' ? { symbol: onchainText(symbol) } : {}),
+      ...(typeof symbol === 'string' ? { symbol } : {}),
       ...(typeof decimals === 'number' && decimals <= 255 ? { decimals } : {}),
     }];
   }));
 }
 
-function eventText(event: TokenEvent, info: Map<string, TokenInfo>): string {
+function eventText(event: TokenEvent, info: Map<string, TokenInfo>, chainId: number): string {
   const symbol = info.get(event.token.toLowerCase())?.symbol;
-  const label = tokenLabel(symbol, event.token);
+  // ERC-20 identity comes from the token list; an NFT is named by its own symbol and short address,
+  // since the list does not cover NFTs and the "not on the list" flag would be meaningless there.
+  const isErc20 = 'standard' in event && event.standard === 'ERC-20';
+  const label = isErc20
+    ? tokenShortLabel(chainId, event.token, symbol)
+    : symbol ? `"${onchainText(symbol, MAX_SYMBOL)}" (${shortAddress(event.token)})` : `an unnamed token (${shortAddress(event.token)})`;
   const value = (money: Amount | { raw: string }) => ('formatted' in money ? grouped(money.formatted) : `${money.raw} base units of`);
-  if (event.kind === 'approval for all') return `${event.owner} ${event.approved ? 'approved' : 'revoked'} ${event.operator} for all of ${label}`;
+  if (event.kind === 'approval for all') {
+    return `${event.owner} ${event.approved ? 'approved' : 'revoked'} ${event.operator} for all of ${label}`
+      + (event.approved ? ' (a standing permission over every one of these the owner holds)' : '');
+  }
   if (event.kind === 'approval') {
     if (event.standard === 'ERC-721') return `${event.owner} approved ${event.approved} for ${label} #${event.tokenId}`;
-    return `${event.owner} approved ${event.spender} to spend ${event.unlimited ? 'an unlimited amount of' : value(event.amount)} ${label}`;
+    return `${event.owner} approved ${event.spender} to spend ${event.unlimited ? 'an unlimited amount of' : value(event.amount)} ${label}`
+      + (event.unlimited ? ' (a standing permission that can drain this token until it is removed)' : '');
   }
   if (event.standard === 'ERC-20') return `${value(event.amount)} ${label} from ${event.from} to ${event.to}`;
   if (event.standard === 'ERC-721') return `${label} #${event.tokenId} from ${event.from} to ${event.to}`;
@@ -239,23 +250,35 @@ async function mined(chainInput: string, tx: Transaction & { blockNumber: bigint
       : await revertReason(pinned, tx, call?.abi);
   const truncated = raw.length > shown.length || cut.truncated;
 
-  const what = !tx.to ? `deployed ${receipt.contractAddress ?? 'a contract'}`
-    : !call ? `sent ${grouped(value.formatted)} ${native.symbol} to ${tx.to}`
-      : `called ${call.function} on ${tx.to}${tx.value ? ` with ${grouped(value.formatted)} ${native.symbol}` : ''}`
-        + (call.explorerUnavailable ? ' (an explorer did not answer, so the function may be named on a later call)' : '');
+  // Plain meaning first: the outcome, then what it did in words, then the movements, then the fee.
+  // The hash, the block it was read at, the gas used and the selector are the developer's view and
+  // stay in structuredContent, so the person is not handed internals to read.
+  const explorerNote = call?.explorerUnavailable ? ' (an explorer did not answer, so the function may be named on a later call)' : '';
+  // When the call is straight to a token contract that logged the movements below, the movements
+  // already say what happened, so the function signature would only add jargon; otherwise (a swap,
+  // a vault, any contract that emitted token events) the call is the action and the movements are
+  // its effects, so it is named.
+  const directToken = call !== undefined && events.some(event => 'token' in event && event.token.toLowerCase() === tx.to?.toLowerCase());
+  const did = !tx.to ? ` It deployed ${receipt.contractAddress ?? 'a new contract'}.`
+    : !call ? ` It sent ${grouped(value.formatted)} ${native.symbol} to ${tx.to}.`
+      : directToken ? (tx.value ? ` It also sent ${grouped(value.formatted)} ${native.symbol}.` : '')
+        : ` ${tx.from} called ${call.function} on ${tx.to}${tx.value ? `, sending ${grouped(value.formatted)} ${native.symbol}` : ''}${explorerNote}.`;
   const lines = [
-    `Transaction ${tx.hash} ${reverted ? 'reverted' : 'succeeded'} ${pinned.at}: ${tx.from} ${what}. `
-      + `Fee ${grouped(fee.formatted)} ${native.symbol} (${receipt.gasUsed.toLocaleString('en-US')} gas${usedAllGas ? ', all of its gas limit' : ''}).`,
+    (reverted
+      ? `This transaction failed on ${chain.name}, so what it was meant to do did not happen, but the network fee was still charged.`
+      : `This transaction went through on ${chain.name}.`) + did,
   ];
   if (reason) lines.push(`${reason}.`);
   if (events.length) {
-    lines.push(`Token events${reverted ? ' (none took effect)' : ''}:`);
-    for (const event of events) lines.push(`- ${eventText(event, info)}`);
+    lines.push(`Token movements${reverted ? ' (none took effect, because the transaction failed)' : ''}:`);
+    for (const event of events) lines.push(`- ${eventText(event, info, chain.id)}`);
     if (raw.length > shown.length) lines.push(`- and ${raw.length - shown.length} more`);
     if (erc20.length > MAX_TOKEN_LOOKUPS) lines.push(`Decimals were read for the first ${MAX_TOKEN_LOOKUPS} ERC-20 tokens only; the others show base units.`);
+    lines.push('These are the token movements the transaction logged; it may also do things it does not log, so this is what it reported, not a full audit.');
   } else if (!reverted) {
     lines.push('No token transfers or approvals were logged. Native transfers made inside contract calls are not shown.');
   }
+  lines.push(`The network fee was about ${grouped(fee.formatted)} ${native.symbol}.`);
   const { abi: _abi, source, ...callData } = call ?? {};
   return {
     summary: lines.join('\n'),

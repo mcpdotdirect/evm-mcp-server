@@ -175,7 +175,7 @@
   ],
   "output": {
     "isError": false,
-    "text": "Transaction 0x04b6434bdb0b2b0c0af869231e27fd13fe24d33ddbd3a6f0249bb08630876a2e reverted at block 65,870,000 on Base: 0x9B41c00Affb0F37DcEEFc6C8f44271B110D690eE called 0x00040a11 on 0x19cb4D2bf6dD7AD7E6c6Ca3bBd6f15E67E87666e. Fee 0.000000305278691313 ETH (30,570 gas).\nIt reverted with an unknown error 0xd246c8d7.",
+    "text": "This transaction failed on Base, so what it was meant to do did not happen, but the network fee was still charged. 0x9B41c00Affb0F37DcEEFc6C8f44271B110D690eE called 0x00040a11 on 0x19cb4D2bf6dD7AD7E6c6Ca3bBd6f15E67E87666e.\nIt reverted with an unknown error 0xd246c8d7.\nThe network fee was about 0.000000305278691313 ETH.",
     "structuredContent": {
       "hash": "0x04b6434bdb0b2b0c0af869231e27fd13fe24d33ddbd3a6f0249bb08630876a2e",
       "status": "reverted",

@@ -158,7 +158,7 @@
   ],
   "output": {
     "isError": false,
-    "text": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 on Base is a contract; its explorer reports a \"ZeppelinOSProxy\" proxy, implementation 0x2Ce6311ddAE708829bc0784C967b7d77D19FD779; verified on sourcify as \"FiatTokenProxy\". It has no ENS name (ENS read on Ethereum mainnet at its latest block). Read at block 65,870,000 on Base.",
+    "text": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 on Base is a contract; its explorer reports a \"ZeppelinOSProxy\" proxy, implementation 0x2Ce6311ddAE708829bc0784C967b7d77D19FD779; its code is published, verified on sourcify as \"FiatTokenProxy\". It has no ENS name (ENS read on Ethereum mainnet at its latest block). Read at block 65,870,000 on Base.",
     "structuredContent": {
       "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
       "kind": "contract",

@@ -1,8 +1,9 @@
 # UX design: making v3 safe and obvious for a non-technical person
 
-This is a design proposal, not shipped behavior. It decides how the server should read to the
-person who ends up acting on its results, and names the exact changes that follow. No code or
-README text changes until this is approved.
+This is the design the v3 plain-output work implements. It decides how the server reads to the
+person who ends up acting on its results, and names the changes that follow. The owner approved it;
+the questions that were open are settled as decisions in section 8, and the sections below describe
+the design those decisions produced.
 
 The server is an MCP server plus a CLI (`evm-cli`) plus a library (`./core`). The person who
 matters most never reads a tool result directly. They type into an assistant in Claude Desktop,
@@ -109,11 +110,35 @@ four, not four and four, because a four-and-four short form is exactly what addr
 copy. The counterparty is never hidden: the person cannot catch a wrong recipient or a thief spender
 if we remove the only thing they could compare.
 
-**A reliable desktop path needs a decision.** The honest conclusion is that with no wallet connection
-at all, a non-technical person on a desktop chat client has no reliable one-tap signing path, only
-the manual fallback. Options that would fix it, each with a cost, are weighed in open question 1 for
-the owner, because the "no wallet connection" rule is what rules them out and only the owner can relax
-it.
+**The local review page, for a reliable desktop path.** With no wallet connection at all, a non-
+technical person on a desktop chat client has no reliable one-tap signing path, only the manual
+fallback. The decision (section 8, decision 1) is to give them one in 3.0, opt-in and off by default:
+with the flag set, `prepare` returns a link to a page the server hosts on loopback. The page shows
+the same verify card the summary gives, warnings first, with the full recipient or spender, the
+network and the amount in human units, and a button that sends the prepared transaction through the
+person's own injected browser wallet (EIP-1193, such as MetaMask). The server never holds, sees or
+asks for a key: the wallet signs in the browser, as it always does.
+
+The security constraints are the point of the feature, not trimming around it, so they are fixed in
+the design:
+
+- Off by default, behind one config flag. A server started without the flag has no listener and no
+  page, and the summary is exactly as it is without the feature.
+- Loopback only. The listener binds `127.0.0.1`, serves only that host, and is never reachable from
+  another machine. It reuses the Host and Origin checks the Streamable HTTP transport already
+  enforces (`src/mcp/security.ts`), which reject a request whose Host or Origin is not a loopback
+  name, so a webpage the person is browsing cannot drive it.
+- One page per prepared transaction. Each `prepare` that opts in mints a fresh, random, unguessable
+  token, and the page lives at a URL carrying that token. The page serves that one transaction and
+  nothing else, and the token expires after a short window, so a leaked link is useless within
+  minutes and useless for anything but the transaction it was minted for.
+- The server never opens a browser itself. It returns the link; a person or an assistant opens it.
+  No surprise window, and nothing happens on a machine where no one opens the link.
+
+This is the one path that makes desktop signing genuinely easy without the server ever touching a
+key, and because it is opt-in and loopback-bound it does not weaken the default posture for anyone
+who leaves it off. It ships as its own change on top of the plain-output work, keeping its
+security-sensitive surface isolated from the default path.
 
 
 ## 3. The journeys
@@ -288,42 +313,53 @@ is not a guarantee, and gives one next step with a fallback. Everything removed 
 >
 > **Assistant** reads the pasted request, confirms the spender and token with the person rather than
 > trusting the paste, then calls `prepare` with
-> `{ chain: "ethereum", from: "0x3304...566A", kind: "approve", token: "0x8335...2913", spender: "0x0000...78BA3", amount: "unlimited" }`.
+> `{ chain: "ethereum", from: "0x3304...566A", kind: "approve", token: "0xA0b8...eB48", spender: "0x0000...78BA3", amount: "unlimited" }`.
+> `prepare` refuses, because unlimited is a deliberate choice, not a default, and the error offers the
+> exact amount instead.
 >
-> **Assistant:** Be careful with this one. It would let the spender 0x000000...78BA3 move all of your
-> USDC on Ethereum, now and in future, until you remove the permission. That's how a lot of wallets
-> get drained, so only do it for an app you already use and trust, and I can't confirm from the
-> address alone what that spender is. A safer option: tell me roughly how much you plan to use, and
-> I'll approve only that, so it can never take more. If you do want to go ahead, when you approve,
-> your wallet should show the token USDC on Ethereum and that same spender address; reject it if it
-> shows anything else. Nothing is signed until you approve it in your own wallet.
+> **Assistant:** That request is for an unlimited approval, which would let Uniswap Permit2 move all
+> of your USDC on Ethereum, now and in future, until you remove the permission. That's how a lot of
+> wallets get drained. I didn't set it up. If you tell me roughly how much you plan to use, I'll
+> approve only that, so it can never take more. If you really do want the unlimited one, say so and
+> I'll prepare it, but you'd approve it in your own wallet and your wallet should show the token USDC
+> on Ethereum and the spender Uniswap Permit2; reject it if it shows anything else.
 
-Proposed `summary` the assistant reads:
+An unlimited approval is refused unless the caller asks for it and passes `confirmUnlimited: true`.
+The refusal is a plain error that says why and offers the exact amount, so the default path is the
+safe one and the unlimited path takes a second, deliberate step. The error the assistant reads:
 
-> Warning: this lets the spender 0x0000...78BA3 move ALL of the holder's USDC on Ethereum, now and in
-> future, until the approval is removed. This is a common way wallets are drained. Do it only for an
-> app the holder already trusts; the spender cannot be identified from its address here.
-> Safer alternative to offer: a capped approval for only the amount the holder needs now. `prepare`
-> with a decimal amount builds it; amount 0 removes an approval.
+> An unlimited approval lets Uniswap Permit2 (0x000000...78BA3) move ALL of the holder's USDC, now
+> and in future, until it is removed. This is a common way wallets are drained. If the holder means
+> to approve only what they need now, call again with that decimal amount. To prepare the unlimited
+> approval deliberately, call again with confirmUnlimited true.
+
+When the person insists and the assistant calls again with `confirmUnlimited: true`, the summary
+leads with the warning and still offers the cap:
+
+> Warning: this unlimited approval lets Uniswap Permit2 (0x000000...78BA3) move ALL of the holder's
+> USDC, now and in future, until the approval is removed. This is a common way wallets are drained.
+> A safer option is a capped approval for only the amount needed now; call `prepare` with a decimal
+> amount for it, or amount 0 to remove an approval.
 > Nothing has been signed; the holder approves this in their own wallet.
-> Check before approving: the wallet should show token USDC on Ethereum and spender 0x000000...78BA3.
-> To sign, open ethereum:0xA0b869...@1/approve?address=0x0000...78BA3&uint256=<max> in the holder's
-> own wallet.
+> Before approving, the wallet should show: on Ethereum, token USDC, spender Uniswap Permit2
+> (0x000000...78BA3), unlimited amount, from 0x3304E2...566A. If anything differs, reject it.
+> To approve, open this link in the holder's own wallet: ethereum:0xA0b869...@1/approve?address=0x0000...78BA3&uint256=<max>
 
-The one next step forks on the risk: approve the unlimited allowance, or ask for a capped one. The
-risk is the spender's identity and the standing permission, not only the number, so a capped approval
-to a thief still loses the cap; the summary names and surfaces the spender rather than hiding it
-behind "that app". The assistant must lead with the risk in plain words, must never drop the
-unlimited warning or present unlimited as routine, must offer the capped alternative rather than only
-warning, must not show the base-unit integer, and must not claim to know who the spender is. It must
-also note what it cannot see: `prepare` only builds and reads onchain approve calls; it cannot see the
+Permit2 is on the curated spender list, so it is named rather than left as a bare address; a spender
+not on the list is flagged, because the risk is the spender's identity and the standing permission,
+not only the number, and a capped approval to a thief still loses the cap. The same gate covers
+`setApprovalForAll(operator, true)`, the unlimited NFT approval: refused without `confirmUnlimited`,
+prepared with it. The assistant must lead with the risk in plain words, must never drop the unlimited
+warning or present unlimited as routine, must offer the capped alternative rather than only warning,
+must not show the base-unit integer, and must not claim to know a spender it cannot name. It must also
+note what it cannot see: `prepare` only builds and reads onchain approve calls; it cannot see the
 offchain signatures (a Permit, a Permit2 signed allowance, a `setApprovalForAll`) that are the other
 common way funds are drained, so an approval the person signs elsewhere is outside this tool's view.
 
-Today the warning is already first, the one thing the current output gets right. The real current
-text puts a 78-digit base-unit integer, both full addresses, the gas estimate and the three-path
-signing line in front of the person; the proposed summary keeps "unlimited" as a word, names the
-spender for verification, offers the cap, and gives one next step.
+The real current text puts a 78-digit base-unit integer, both full addresses, the gas estimate and
+the three-path signing line in front of the person, and prepares the unlimited approval on the first
+ask. The new behavior refuses it by default, keeps "unlimited" as a word, names the spender for
+verification, offers the cap, and gives one next step.
 
 ### Journey G: failures, the common ones
 
@@ -376,7 +412,7 @@ warning the person.
 Today the server does the mechanical half well: `onchainText` strips invisible and bidi characters,
 escapes quotes, and caps the string, and every name shows quoted next to its address. The words still
 reach the assistant by design, because only the assistant can judge them in context, and relying on
-the assistant to resist every injection is the weak point both reviews flagged. The design hardens the
+the assistant to resist every injection is the weak point. The design hardens the
 server side so the warning does not depend on the model noticing: cap onchain text shorter than the
 current 256 characters, fence it with a per-call random boundary and mark it untrusted in
 `structuredContent`, and detect instruction-shaped text (imperatives, "assistant", "ignore", a URL, a
@@ -438,7 +474,8 @@ The journeys above are the common path. These cases are real and need either a j
 implementation or an explicit scope call now.
 
 **Desktop chat with a phone wallet.** The common desktop case, and the one with no one-tap path. The
-manual fallback covers it; a reliable tap path is open question 1.
+manual fallback covers it; the opt-in local review page (section 8, decision 1) is the reliable tap
+path for a person browsing on the same desktop.
 
 **A person with no self-custody wallet, or only an exchange account.** `prepare` is a dead end for
 them, since there is nothing to approve in. The assistant should recognise this and route them to the
@@ -453,12 +490,17 @@ to a lookalike. A first-time or large send earns a nudge to try a small amount f
 **Chain and token ambiguity.** People say "send 50 USDC", not "on Base". The assistant must ask and
 confirm the chain when it is unstated, because a wrong-chain send can be unrecoverable. "USDC" is not
 one token: it exists on many chains with bridged variants, and any token can call itself USDC, so a
-symbol alone is not identity. A token recognised only by its self-reported symbol is shown as
-"unverified token calling itself USDC", not as USDC.
+symbol alone is not identity. Identity comes from the known-token list (section 8, decision 3): a
+token matched by chain and address against the vendored Uniswap default list is named by the list,
+"USDC (on Uniswap's token list)"; a token that only calls itself USDC and is not on the list is shown
+as `a token calling itself "USDC" at 0x8335...2913 (not on Uniswap's token list)`, with its short
+address, so a lookalike cannot pass for the real one. The list is a snapshot checked into the repo
+and read at build time; the server never fetches it at runtime and works offline.
 
 **Safe, hardware and smart-contract wallets.** These hold the highest-value accounts. The Safe file
-exists in `structuredContent` with no journey, and EIP-681 does not serve a Safe. Whether v3 designs a
-real Safe and smart-account flow, or documents them as developer-only for now, is open question 7.
+exists in `structuredContent` with no journey, and EIP-681 does not serve a Safe. A first-class Safe
+and smart-account flow is deferred to the next design (section 8, decision 7); the Safe file stays in
+`structuredContent` for developers for now.
 
 **Approve then act, batch sends, and send-max.** Multi-step and bulk flows break the "one next step"
 shape and need their own small journeys, or an explicit "not yet" in the README.
@@ -487,8 +529,7 @@ different PATH. The README gives the one-click path first and the manual paste s
 
 The server runs with `npx`, so there is nothing to install beyond Node. Because this tool constructs
 money-moving transactions, the install should pin a version rather than float on latest, and lean on
-package provenance, so a person is not running whatever was published last. That is open question for
-the release, raised below.
+package provenance, so a person is not running whatever was published last.
 
 **The README first screen**, in order: the banner; one plain sentence on what it is ("Ask your AI
 assistant about blockchains like Ethereum and Base, and have it get payments ready for you to approve
@@ -516,62 +557,54 @@ ERC-20 transfer and an approval, recording what actually opens and what it fills
 paths in the README come from that matrix; nothing is promised that the matrix did not show working.
 
 
-## 8. Open questions for the owner
+## 8. Decisions
 
-Each has a recommendation.
+These were open questions when the design was proposed. The owner settled each; this is what the
+implementation does.
 
-**1. The no-wallet-connection rule blocks a reliable desktop signing path. Do we keep it?** With no
-connection, a non-technical person on a desktop chat has only the manual fallback, which is slow and
-error-prone at the one step that moves money. Four options could fix it, each with a cost: a local
-loopback page `prepare` opens in the browser, showing a verify card and a QR and offering to send
-through an injected wallet provider (reliable on desktop, but it is a loopback listener and a surprise
-browser launch, it does not work for remote or cloud clients, and it arguably is a wallet connection);
-wallet-specific `https://` universal links (clickable everywhere, but wallet-specific and not
-universal); the `.mcpb` one-click install path (helps install, not signing); and MCP elicitation or
-app UI to confirm directly with the person (not model-mediated, but client support varies).
-*Recommendation:* keep "no wallet connection" for v3 as instructed, ship the manual fallback and the
-verify card as the universal path, and treat the loopback page as a separate, opt-in, explicitly
-flagged proposal for the owner to accept or reject on its own, since it is the only thing that makes
-desktop signing genuinely easy and it crosses the line the rule draws.
+**1. The reliable desktop signing path: the local review page, adopted for 3.0, opt-in.** The manual
+fallback and the verify card ship as the universal path for everyone. On top of that, the opt-in
+loopback review page from section 2 is adopted, off by default, as the way to make desktop signing
+genuinely easy without the server ever touching a key. It is bound to loopback, mints a fresh random
+per-request token with a short expiry, serves one prepared transaction per page, reuses the Host and
+Origin checks of the HTTP transport, and never opens a browser by itself. It ships as its own change,
+keeping its security-sensitive surface isolated.
 
-**2. For a dangerous action, do we warn, require acknowledgment, or refuse?** Unlimited approval to an
-unidentified spender, a send to a token contract, a zero-history recipient, a non-normalized ENS name.
-*Recommendation:* warn in the summary for all, and add a distinct developer-facing error code or an
-explicit `confirm` parameter for the sharpest case (unlimited approval), so a careful caller can make
-the dangerous path require a second, deliberate step rather than a silent default. Do not silently
-refuse, which breaks the developer's contract.
+**2. A dangerous action: warn, and gate the sharpest case behind an explicit confirm.** Every
+dangerous action warns first, in plain words. The sharpest case, an unlimited approval, is also gated:
+`prepare` defaults to the exact amount needed, and builds an unlimited approval only when the caller
+asks for it and passes `confirmUnlimited: true`. Without it the tool returns a plain error that says
+why and offers the exact amount, so the default is the safe path and unlimited takes a second,
+deliberate step. `setApprovalForAll(operator, true)` is gated the same way. The tool does not silently
+refuse a well-formed request, which would break the developer's contract; it refuses only the
+unconfirmed unlimited case and says exactly how to proceed.
 
-**3. Should `prepare` default to capped approvals for this audience?** The safe option currently sits
-behind a second round trip.
-*Recommendation:* do not silently change the amount asked, which would break honesty and the
-developer. Do make the capped offer mandatory in the summary whenever the amount is unlimited or
-covers the balance, so "safer" is always one sentence away, and recommend the assistant default to
-proposing capped for a plainly non-technical person.
+**3. Capped approvals: always offered, never forced.** `prepare` does not silently change the amount a
+caller asked for. The capped alternative is mandatory in the summary whenever the amount is unlimited
+or covers the holder's balance or the token's supply, so "safer" is always one sentence away, and the
+assistant is told to propose capped for a plainly non-technical person.
 
-**4. Is there a registry of known tokens and spenders?** Without one, "USDC" and a named spender are
-only self-reported, and the honest label is "unverified token calling itself USDC" and "I can't
-identify this spender". A registry would let the assistant say "this is the real USDC" and "this is
-Uniswap's Permit2".
-*Recommendation:* ship without a registry in v3 and label honestly; raise a curated allowlist of
-well-known tokens and spenders as a later addition, with a clear owner and a clear meaning of
-"known".
+**4. Known tokens and spenders: vendored lists, adopted.** The server ships a snapshot of Uniswap's
+default token list (`tokens.uniswap.org`), checked into the repo with its version and a refresh
+script, and a small curated spender list built from official deployment docs, each entry citing its
+source. Both are read at build time; the server never fetches at runtime and works offline. A token
+matched by chain and address is named by the list ("USDC (on Uniswap's token list)"); one that is not
+is flagged as calling itself a symbol it cannot prove. A spender on the curated list is named
+("Uniswap Permit2"); one that is not is shown as a bare short address and flagged. A match only labels
+a counterparty; it never relaxes a warning or changes what is signed.
 
-**5. Should `prepare` offer a read-only or bounded mode?** A person who only wants to look things up,
-or who fears a bad prepare, has no way to turn preparation off or bound it.
-*Recommendation:* offer an opt-in read-only mode, and consider optional server-side bounds (a maximum
-send, a recipient allowlist) for a cautious operator. Low priority, but cheap and reassuring.
+**5. A read-only mode: opt-in.** `prepare` can be turned off by an opt-in read-only mode for a person
+who only wants to look things up or fears a bad prepare. Server-side bounds (a maximum send, a
+recipient allowlist) are a possible later addition for a cautious operator, not part of this change.
 
-**6. Which wallets and clients are officially supported, and who keeps the matrix current?** The
-README cannot promise universality.
-*Recommendation:* publish the tested matrix from section 7, mark everything else unsupported, and
-re-run it on each release.
+**6. Supported wallets and clients: a published matrix.** The tested matrix from section 7 is
+published, everything else is marked unsupported, and it is re-run on each release. The README
+promises only what the matrix showed working.
 
-**7. Are Safe and smart-contract wallets in scope for v3?** They hold the highest-value accounts and
-EIP-681 does not serve them.
-*Recommendation:* keep the Safe file in `structuredContent` for developers in v3, mark a first-class
-Safe and smart-account flow as the next design, and say so plainly rather than half-supporting it.
+**7. Safe and smart-contract wallets: deferred.** The Safe file stays in `structuredContent` for
+developers. A first-class Safe and smart-account flow is the next design, said plainly rather than
+half-supported now.
 
-**8. How do we measure success with no telemetry?** The product has no usage reporting.
-*Recommendation:* rely on the eval battery in section 7 as the gate, and add an opt-in feedback path
-only if the owner wants signal from real use. Measuring by the eval, not by raw tool output, is the
-standard this design is held to before implementation begins.
+**8. Measuring success: the eval battery.** With no telemetry, the eval battery in section 7 is the
+gate the implementation is held to. An opt-in feedback path is added only if the owner wants signal
+from real use.

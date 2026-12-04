@@ -111,7 +111,8 @@ describe("explain_tx", () => {
     fakeChain({ transactions: transaction({ value: 5n * 10n ** 17n, gasUsed: 21_000n }) });
     const result = await explainTxTool.run({ chain: "base", hash: HASH });
     expect(result.data).toMatchObject({ status: "success", value: { formatted: "0.5" }, fee: { raw: "21000000000000" }, gasUsed: "21000", events: [] });
-    expect(result.summary).toStartWith(`Transaction ${HASH} succeeded at block 100 on Base: ${FROM} sent 0.5 ETH to ${TO}. Fee 0.000021 ETH (21,000 gas).`);
+    expect(result.summary).toStartWith(`This transaction went through on Base. It sent 0.5 ETH to ${TO}.`);
+    expect(result.summary).toContain("The network fee was about 0.000021 ETH.");
   });
 
   test("a function named from the implementation's verified ABI, with token events of each standard", async () => {
@@ -143,9 +144,10 @@ describe("explain_tx", () => {
     });
     expect(result.meta.sources).toEqual(["sourcify"]);
     expect(result.summary).toContain(`${FROM} called deposit(uint256,address) on ${TO}.`);
-    expect(result.summary).toContain(`- 25 "USDC" (${TOKEN}) from ${FROM} to ${TO}`);
-    expect(result.summary).toContain(`- ${FROM} approved ${OTHER} to spend an unlimited amount of "USDC" (${TOKEN})`);
-    expect(result.summary).toContain(`- unnamed token (${NFT}) #9 from ${TO} to ${FROM}`);
+    expect(result.summary).toContain(`- 25 "USDC" (unverified, 0x444444...4444) from ${FROM} to ${TO}`);
+    expect(result.summary).toContain(`- ${FROM} approved ${OTHER} to spend an unlimited amount of "USDC" (unverified, 0x444444...4444) (a standing permission that can drain this token until it is removed)`);
+    expect(result.summary).toContain(`- an unnamed token (0x555555...5555) #9 from ${TO} to ${FROM}`);
+    expect(result.summary).toContain("not a full audit");
   });
 
   test("verified arguments named __proto__ or constructor are never hidden", async () => {
@@ -200,8 +202,8 @@ describe("explain_tx", () => {
     const calls = Object.fromEntries(tokens.slice(1).map((address) => [address, token()]));
     fakeChain({ transactions: transaction({ input: "0xdeadbeef", logs: tokens.map((address) => erc20Log("Transfer", FROM, TO, 5n, address)) }), calls });
     const result = await explainTxTool.run({ chain: "base", hash: HASH });
-    expect(result.summary).toContain(`- 5 base units of unnamed token (${getAddress(tokens[0])}) from`);
-    expect(result.summary).toContain(`- 0.000005 "USDC" (${getAddress(tokens[1])}) from`);
+    expect(result.summary).toContain(`- 5 base units of an unnamed token (0x777777...7771) from`);
+    expect(result.summary).toContain(`- 0.000005 "USDC" (unverified, 0x777777...7772) from`);
     expect(result.summary).toContain("Decimals were read for the first 20 ERC-20 tokens only");
   });
 
@@ -231,7 +233,7 @@ describe("explain_tx", () => {
     fakeChain({ transactions: transaction({ to: null, input: "0x6080", contractAddress: OTHER }) });
     const result = await explainTxTool.run({ chain: "base", hash: HASH });
     expect(result.data).toMatchObject({ to: null, contractCreated: OTHER });
-    expect(result.summary).toContain(`${FROM} deployed ${OTHER}.`);
+    expect(result.summary).toContain(`It deployed ${OTHER}.`);
   });
 });
 
@@ -245,7 +247,8 @@ describe("explain_tx on a revert", () => {
     fakeChain({ transactions: transaction({ input, status: "reverted" }), calls: vault(() => { throw new Revert(reason); }) });
     const result = await explainTxTool.run({ chain: "base", hash: HASH });
     expect(result.data).toMatchObject({ status: "reverted", revertReason: 'It reverted with "not allowed"' });
-    expect(result.summary).toContain(`Transaction ${HASH} reverted at block 100 on Base`);
+    expect(result.summary).toStartWith("This transaction failed on Base, so what it was meant to do did not happen, but the network fee was still charged.");
+    expect(result.summary).toContain('It reverted with "not allowed".');
   });
 
   test("a custom error's tuple component named __proto__ is not hidden", async () => {
@@ -275,7 +278,7 @@ describe("explain_tx on a revert", () => {
     const seen = fakeChain({ transactions: transaction({ input, status: "reverted", gas: 60_000n, gasUsed: 60_000n }), calls: vault(() => 1n) });
     const result = await explainTxTool.run({ chain: "base", hash: HASH });
     expect(result.data).toMatchObject({ revertReason: "It used all of its gas limit, so it most likely ran out of gas" });
-    expect(result.summary).toContain("(60,000 gas, all of its gas limit)");
+    expect(result.summary).toContain("It used all of its gas limit, so it most likely ran out of gas.");
     expect(seen).not.toContain(TO);
   });
 
