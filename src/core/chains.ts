@@ -111,6 +111,12 @@ export const networkNameMap: Readonly<Record<string, number>> = {
   'plasma-testnet': 9746,
   'xlayer': 196,
   'xlayer-testnet': 1952,
+  // viem export names of networks that renamed their token, so they lose their id to the new
+  // export; same network, same id, kept so the old names still resolve
+  'klaytn': 8217, // Kaia
+  'klaytnbaobab': 1001, // Kairos
+  'omni': 166, // Nomina
+  'weavevmalphanet': 9496, // Load Alphanet
 };
 
 const ChainsFileSchema = z.object({
