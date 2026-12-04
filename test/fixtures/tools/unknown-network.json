@@ -1,14 +1,22 @@
 {
   "description": "a misspelled network is an error, not mainnet",
   "recordedAt": "2026-12-04",
-  "tool": "get_balance",
+  "tool": "balances",
   "args": {
-    "address": "0x3304E22DDaa22bCdC5fCa2269b418046aE7b566A",
-    "network": "ethreum"
+    "chain": "ethreum",
+    "owner": "0x3304E22DDaa22bCdC5fCa2269b418046aE7b566A"
   },
   "calls": [],
   "output": {
     "isError": true,
-    "text": "Error fetching balance: Unsupported network: ethreum. Use a chain id or a name that the chains tool lists, or add the chain to the JSON file named by EVM_CHAINS_FILE"
+    "text": "Unsupported network: ethreum. Use a chain id or a name that the chains tool lists, or add the chain to the JSON file named by EVM_CHAINS_FILE",
+    "structuredContent": {
+      "error": {
+        "code": "CHAIN_UNKNOWN",
+        "message": "Unsupported network: ethreum",
+        "next": "Use a chain id or a name that the chains tool lists, or add the chain to the JSON file named by EVM_CHAINS_FILE",
+        "retriable": false
+      }
+    }
   }
 }

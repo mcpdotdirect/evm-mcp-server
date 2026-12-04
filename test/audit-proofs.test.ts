@@ -23,7 +23,7 @@ describe("finding 1: unauthenticated open wallet over HTTP", () => {
   test("no tool that signs or sends is registered", async () => {
     const list = await postMcp(server.port, { jsonrpc: "2.0", id: 2, method: "tools/list" });
     const names = (rpcMessage(list.body).result.tools as Array<{ name: string }>).map((tool) => tool.name);
-    expect(names).toContain("get_balance");
+    expect(names).toContain("balances");
     for (const name of V2_SIGNING_TOOLS) expect(names).not.toContain(name);
   });
 

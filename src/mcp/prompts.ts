@@ -128,16 +128,10 @@ Provide structured diagnosis:
 - Call \`inspect\` with the address or ENS name: it resolves the name, says whether the address is a wallet, a contract or a delegated wallet, and gives its ENS name
 - Provide both the resolved address and the ENS name if there is one
 
-### 2. Native Token Balance
-- Call \`get_balance\` to fetch native token (ETH/MATIC/etc) balance
-- Report both wei and ether/human-readable formats
-- Note: Free read-only call
-
-### 3. Token Balances
-${tokenList.length > 0
-                ? `- Call \`get_token_balance\` for each token:\n${tokenList.map(t => `  * ${t}`).join('\n')}`
-                : `- If specific tokens provided: call \`get_token_balance\` for each
-- Include token symbol and decimals if available`}
+### 2. Balances
+- Call \`balances\` with the address as \`owner\` and \`chain\` ${network}${tokenList.length > 0 ? `, listing these tokens:\n${tokenList.map(t => `  * ${t}`).join('\n')}` : ''}
+- It reads the native balance and each listed ERC-20 at one block, with raw and formatted amounts, decimals and symbols
+- A token that does not answer as an ERC-20 is reported as such; mention it rather than dropping it
 
 ## Output Format
 
@@ -149,9 +143,8 @@ Provide analysis with clear sections:
 - Network: [network]
 
 **Native Token Balance**
-- Ether: [formatted amount]
-- Wei: [raw amount]
-- In USD (if price available): [estimated value]
+- Formatted: [formatted amount and symbol]
+- Raw: [raw amount]
 
 **Token Holdings** (if requested)
 - Token: [address]
@@ -160,7 +153,6 @@ Provide analysis with clear sections:
 - Decimals: [decimals]
 
 **Summary**
-- Total assets value (if prices available)
 - Primary holdings
 - Notable observations
 

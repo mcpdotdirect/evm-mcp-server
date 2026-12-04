@@ -15,17 +15,17 @@ describe("tool output never carries a configured RPC URL", () => {
     setTransportProvider();
   });
 
-  test("a failing keyed endpoint appears in the error only by its label", async () => {
+  test("a failing keyed endpoint never appears in the error", async () => {
     const port = await freePort(); // nothing listens here
     process.env.EVM_RPC_8453 = `http://127.0.0.1:${port}/v2/SECRETKEY123`;
     setTransportProvider();
     const client = await connectToolsClient();
-    const result = await client.callTool({ name: "get_balance", arguments: { address: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", network: "base" } });
+    const result = await client.callTool({ name: "balances", arguments: { owner: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", chain: "base" } });
     const text = resultText(result);
     expect(result.isError).toBe(true);
     expect(text).not.toContain("SECRETKEY123");
     expect(text).not.toContain(String(port));
-    expect(text).toContain("EVM_RPC_8453#1");
+    expect(result.structuredContent).toMatchObject({ error: { code: "RPC_UNAVAILABLE", retriable: true } });
   });
 
   test("chains reports endpoint labels, not URLs", async () => {
