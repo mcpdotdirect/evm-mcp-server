@@ -3,15 +3,24 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import startServer from "./server.js";
 import express, { Request, Response } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { buildAllowedHostnames, DEFAULT_HOST, hostOriginGuard, isLoopbackHost } from "./security.js";
+import { buildAllowedHostnames, formatHostForUrl, hostOriginGuard, isLoopbackHost, resolveBindHost } from "./security.js";
 import { isSigningEnabled } from "../core/signing.js";
 
 // Environment variables
 const PORT = parseInt(process.env.MCP_PORT || "3001", 10);
-const HOST = process.env.MCP_HOST || DEFAULT_HOST;
-const ALLOWED_HOSTNAMES = buildAllowedHostnames(HOST, process.env.MCP_ALLOWED_HOSTS);
+let HOST: string;
+let ALLOWED_HOSTNAMES: Set<string>;
+try {
+  // Canonical and unbracketed, so Bun and Node bind the same interface and "[::1]" works on both.
+  HOST = resolveBindHost(process.env.MCP_HOST);
+  ALLOWED_HOSTNAMES = buildAllowedHostnames(HOST, process.env.MCP_ALLOWED_HOSTS);
+} catch (error) {
+  console.error(`Invalid MCP_HOST or MCP_ALLOWED_HOSTS: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+}
+const HOST_URL = `${formatHostForUrl(HOST)}:${PORT}`;
 
-console.error(`Configured to listen on ${HOST}:${PORT}`);
+console.error(`Configured to listen on ${HOST_URL}`);
 
 if (!isLoopbackHost(HOST)) {
   console.error([
@@ -225,9 +234,9 @@ process.on('SIGTERM', async () => {
 
 // Start the HTTP server
 const httpServer = app.listen(PORT, HOST, () => {
-  console.error(`EVM MCP Server running at http://${HOST}:${PORT}`);
-  console.error(`MCP endpoint: http://${HOST}:${PORT}/mcp`);
-  console.error(`Health check: http://${HOST}:${PORT}/health`);
+  console.error(`EVM MCP Server running at http://${HOST_URL}`);
+  console.error(`MCP endpoint: http://${HOST_URL}/mcp`);
+  console.error(`Health check: http://${HOST_URL}/health`);
   console.error(`Protocol: MCP 2025-06-18 (Streamable HTTP)`);
 }).on('error', (err: Error) => {
   console.error(`Server error: ${err}`);

@@ -24,6 +24,47 @@ describe("network resolution never falls back to mainnet", () => {
   });
 });
 
+describe("network lookups ignore Object.prototype", () => {
+  const PROTOTYPE_KEYS = ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf", "isPrototypeOf"];
+
+  test("resolveChainId, getChain and getRpcUrl throw for prototype property names", () => {
+    for (const key of PROTOTYPE_KEYS) {
+      expect(() => resolveChainId(key), key).toThrow(`Unsupported network: ${key}`);
+      expect(() => getChain(key), key).toThrow(`Unsupported network: ${key}`);
+      expect(() => getRpcUrl(key), key).toThrow(`Unsupported network: ${key}`);
+    }
+  });
+});
+
+describe("chain id validation", () => {
+  test("rejects ids that are not positive safe integers", () => {
+    for (const id of [0, -1, 1.5, NaN, Infinity]) {
+      expect(() => resolveChainId(id), String(id)).toThrow("Unsupported network");
+    }
+    for (const id of ["0", "00", "999999999999999999999999"]) {
+      expect(() => resolveChainId(id), id).toThrow(`Unsupported network: ${id}`);
+    }
+  });
+
+  test("an unknown but well-formed numeric id still passes through resolveChainId", () => {
+    expect(resolveChainId("99999")).toBe(99999);
+  });
+});
+
+describe("getChain accepts a chain id as a string, like resolveChainId and getRpcUrl", () => {
+  test("numeric strings resolve to the same chain as the number", () => {
+    for (const id of [1, 10, 8453]) {
+      expect(getChain(String(id)).id).toBe(id);
+      expect(getChain(String(id))).toBe(getChain(id));
+      expect(getRpcUrl(String(id))).toBe(getRpcUrl(id));
+    }
+  });
+
+  test("an unknown numeric string still throws", () => {
+    expect(() => getChain("99999999")).toThrow("Unsupported network: 99999999");
+  });
+});
+
 describe("fetchContractABI", () => {
   const realFetch = globalThis.fetch;
   const realKey = process.env.ETHERSCAN_API_KEY;
@@ -39,6 +80,17 @@ describe("fetchContractABI", () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
 
     await expect(fetchContractABI(ANVIL_ADDRESS, "ethreum")).rejects.toThrow('Network "ethreum" is not supported');
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("rejects a prototype property name without querying the explorer", async () => {
+    process.env.ETHERSCAN_API_KEY = "test";
+    const fetchMock = mock(() => Promise.reject(new Error("fetch must not be called")));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+    for (const key of ["constructor", "__proto__"]) {
+      await expect(fetchContractABI(ANVIL_ADDRESS, key)).rejects.toThrow(`Network "${key}" is not supported`);
+    }
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

@@ -23,6 +23,17 @@ export function isSigningEnabled(env: NodeJS.ProcessEnv = process.env): boolean 
   return value === "1" || value === "true";
 }
 
+/**
+ * Service-layer backstop for the same gate. The tool handlers check isSigningEnabled() first
+ * and return a friendly error; this throws inside the helpers that hand out the private key or
+ * sign with it, so a new tool or refactor that forgets the handler check still cannot sign.
+ */
+export function assertSigningEnabled(): void {
+  if (!isSigningEnabled()) {
+    throw new Error(`Signing is disabled. Restart the server with ${SIGNING_FLAG}=1 to allow signing and sending.`);
+  }
+}
+
 export const SIGNING_DESCRIPTION_NOTE = ` Disabled unless the server runs with ${SIGNING_FLAG}=1.`;
 
 export function signingDisabledResult(tool: SigningTool) {

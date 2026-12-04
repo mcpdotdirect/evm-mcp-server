@@ -1,7 +1,9 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { getWalletClient } from "../src/core/services/clients.js";
+import { getConfiguredPrivateKey, signMessage, signTypedData } from "../src/core/services/wallet.js";
 import { isSigningEnabled, SIGNING_FLAG, SIGNING_TOOLS } from "../src/core/signing.js";
-import { ANVIL_ADDRESS, ANVIL_ADDRESS_1, ANVIL_KEY, connectToolsClient, resultText } from "./helpers.js";
+import { ANVIL_ADDRESS, ANVIL_ADDRESS_1, ANVIL_KEY, ANVIL_MNEMONIC, connectToolsClient, resultText } from "./helpers.js";
 
 const TYPED_DATA = {
   domainJson: JSON.stringify({ name: "Test", version: "1", chainId: 1 }),
@@ -73,6 +75,15 @@ describe("signing tools", () => {
     });
   }
 
+  test("advertise destructiveHint, so clients do not auto-approve them", async () => {
+    const { tools } = await client.listTools();
+    for (const name of SIGNING_TOOLS) {
+      const tool = tools.find((t) => t.name === name)!;
+      expect(tool.annotations?.destructiveHint, name).toBe(true);
+      expect(tool.annotations?.readOnlyHint, name).toBe(false);
+    }
+  });
+
   test("read-only wallet tools still work with signing off", async () => {
     const result = await client.callTool({ name: "get_wallet_address", arguments: {} });
     expect(result.isError).toBeFalsy();
@@ -89,5 +100,97 @@ describe("signing tools", () => {
     const typed = await client.callTool({ name: "sign_typed_data", arguments: TYPED_DATA });
     expect(typed.isError).toBeFalsy();
     expect(JSON.parse(resultText(typed)).signature).toMatch(/^0x[0-9a-f]{130}$/);
+  });
+});
+
+describe("service-layer signing gate", () => {
+  const saved = { key: process.env.EVM_PRIVATE_KEY, flag: process.env[SIGNING_FLAG] };
+
+  beforeEach(() => {
+    process.env.EVM_PRIVATE_KEY = ANVIL_KEY;
+    delete process.env[SIGNING_FLAG];
+  });
+
+  afterAll(() => {
+    if (saved.key === undefined) delete process.env.EVM_PRIVATE_KEY; else process.env.EVM_PRIVATE_KEY = saved.key;
+    if (saved.flag === undefined) delete process.env[SIGNING_FLAG]; else process.env[SIGNING_FLAG] = saved.flag;
+  });
+
+  test("the helpers that expose or use the key refuse when signing is off", async () => {
+    const disabled = `Signing is disabled. Restart the server with ${SIGNING_FLAG}=1`;
+    expect(() => getConfiguredPrivateKey()).toThrow(disabled);
+    expect(() => getWalletClient(ANVIL_KEY, "ethereum")).toThrow(disabled);
+    await expect(signMessage("hello")).rejects.toThrow(disabled);
+    await expect(
+      signTypedData({ name: "Test", version: "1", chainId: 1 }, { Mail: [{ name: "contents", type: "string" }] }, "Mail", { contents: "hello" })
+    ).rejects.toThrow(disabled);
+  });
+
+  test("they work once the flag is set", async () => {
+    process.env[SIGNING_FLAG] = "1";
+    expect(getConfiguredPrivateKey()).toBe(ANVIL_KEY);
+    expect(getWalletClient(ANVIL_KEY, "ethereum").account?.address).toBe(ANVIL_ADDRESS);
+    expect(await signMessage("hello")).toMatch(/^0x[0-9a-f]{130}$/);
+  });
+});
+
+describe("get_allowance without ownerAddress", () => {
+  const realFetch = globalThis.fetch;
+  const saved = { key: process.env.EVM_PRIVATE_KEY, mnemonic: process.env.EVM_MNEMONIC, flag: process.env[SIGNING_FLAG] };
+  let client: Client;
+  let ethCallData = "";
+
+  beforeAll(async () => {
+    client = await connectToolsClient();
+  });
+
+  beforeEach(() => {
+    delete process.env[SIGNING_FLAG];
+    delete process.env.EVM_PRIVATE_KEY;
+    delete process.env.EVM_MNEMONIC;
+    ethCallData = "";
+    // Stand-in RPC: answers eth_call with an allowance of 5 and records the calldata.
+    globalThis.fetch = mock(async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body));
+      if (body.method === "eth_call") ethCallData = body.params[0].data;
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: body.id, result: `0x${"0".repeat(63)}5` }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  afterAll(async () => {
+    await client.close();
+    for (const [name, value] of [["EVM_PRIVATE_KEY", saved.key], ["EVM_MNEMONIC", saved.mnemonic], [SIGNING_FLAG, saved.flag]] as const) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+
+  const args = { tokenAddress: ANVIL_ADDRESS_1, spenderAddress: ANVIL_ADDRESS_1 };
+
+  test("derives the owner from EVM_PRIVATE_KEY with signing off, read-only", async () => {
+    process.env.EVM_PRIVATE_KEY = ANVIL_KEY;
+    const result = await client.callTool({ name: "get_allowance", arguments: args });
+    expect(result.isError).toBeFalsy();
+    expect(resultText(result)).toContain(ANVIL_ADDRESS);
+    expect(ethCallData.toLowerCase()).toContain(ANVIL_ADDRESS.slice(2).toLowerCase());
+  });
+
+  test("derives the owner from EVM_MNEMONIC the same way", async () => {
+    process.env.EVM_MNEMONIC = ANVIL_MNEMONIC;
+    const result = await client.callTool({ name: "get_allowance", arguments: args });
+    expect(result.isError).toBeFalsy();
+    expect(resultText(result)).toContain(ANVIL_ADDRESS);
+  });
+
+  test("with no key configured it fails before any RPC call", async () => {
+    const result = await client.callTool({ name: "get_allowance", arguments: args });
+    expect(result.isError).toBe(true);
+    expect(resultText(result)).toContain("Neither EVM_PRIVATE_KEY nor EVM_MNEMONIC");
+    expect(globalThis.fetch).not.toHaveBeenCalled();
   });
 });

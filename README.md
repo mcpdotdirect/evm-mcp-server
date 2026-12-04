@@ -267,7 +267,7 @@ The HTTP server reads these environment variables:
 
 - `MCP_HOST`: interface to bind (default `127.0.0.1`). Any non-loopback value exposes the unauthenticated server to that network, and the server logs a warning when you set one. See [Security](#security).
 - `MCP_PORT`: port to listen on (default `3001`).
-- `MCP_ALLOWED_HOSTS`: comma-separated extra hostnames to accept in the `Host` and `Origin` headers. By default only localhost names are accepted, plus `MCP_HOST` when it is a specific address.
+- `MCP_ALLOWED_HOSTS`: comma-separated extra hostnames to accept in the `Host` and `Origin` headers, written as bare names or addresses without a scheme or port (`mcp.internal`, not `http://mcp.internal:3001`). By default only localhost names are accepted, plus `MCP_HOST` when it is a specific address. The server refuses to start if an entry has a port or scheme.
 
 Tools use Ethereum mainnet when `network` is omitted. An unrecognised network name is an error, never a silent switch to mainnet. Chain and RPC definitions live in `src/core/chains.ts`.
 
@@ -623,7 +623,7 @@ The server exposes blockchain data through the following MCP resource URIs. All 
 
 This server can act with real funds. When `EVM_PRIVATE_KEY` or `EVM_MNEMONIC` is set, six tools use that key: `transfer_native`, `transfer_erc20`, `approve_token_spending` and `write_contract` send transactions, while `sign_message` and `sign_typed_data` produce signatures. None of them asks for confirmation, so whoever can call a tool can move funds, grant unlimited token approvals, or sign an offchain permit that empties the wallet later.
 
-**Signing is off by default.** Those six tools return an error unless the server starts with `EVM_MCP_ENABLE_SIGNING=1`. Leave it unset unless you need the server to sign, and point it at a dedicated wallet that holds only what you can afford to lose. Read-only tools, including `get_wallet_address`, work without the flag. The key is read from the environment only: it is never a tool argument and never appears in logs or results.
+**Signing is off by default.** Those six tools return an error unless the server starts with `EVM_MCP_ENABLE_SIGNING=1`. Leave it unset unless you need the server to sign, and point it at a dedicated wallet that holds only what you can afford to lose. Read-only tools work without the flag. Two of them read the configured key to derive the wallet address, never to sign: `get_wallet_address`, and `get_allowance` when you leave out `ownerAddress`. The key is read from the environment only: it is never a tool argument and never appears in logs or results.
 
 **Never expose HTTP mode publicly.** The HTTP transport has no authentication. It binds to `127.0.0.1` by default and rejects any request whose `Host` or `Origin` header is not an allowed hostname, which stops a web page in your browser from driving it through DNS rebinding. Setting `MCP_HOST` to another interface makes every tool reachable by anyone on that network. If you need remote access, put the server behind a proxy that authenticates each request.
 

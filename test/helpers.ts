@@ -1,5 +1,5 @@
 import { request } from "node:http";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -8,6 +8,7 @@ import { registerEVMTools } from "../src/core/tools.js";
 // anvil's well-known account #0. Throwaway test key, never funded on a live network.
 export const ANVIL_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
 export const ANVIL_ADDRESS = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+export const ANVIL_MNEMONIC = "test test test test test test test test test test test junk";
 export const ANVIL_ADDRESS_1 = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 
 /** Connects an in-memory MCP client to a server with only the EVM tools registered. */
@@ -43,14 +44,41 @@ export interface RunningServer {
   stop: () => Promise<void>;
 }
 
-/** Starts src/server/http-server.ts as a child process and waits until it is listening. */
-export async function startHttpServer(env: Record<string, string> = {}): Promise<RunningServer> {
+export type Runtime = "bun" | "node";
+export const RUNTIMES: Runtime[] = ["bun", "node"];
+
+let nodeBundlePath: Promise<string> | undefined;
+
+/**
+ * Runs `bun run build:http` once per test run and returns build/http-server.js, the file
+ * bin/cli.js starts for `npx @mcpdotdirect/evm-mcp-server --http`.
+ */
+export function nodeBundle(): Promise<string> {
+  nodeBundlePath ??= (async () => {
+    const build = Bun.spawn(["bun", "run", "build:http"], { stdout: "ignore", stderr: "pipe" });
+    if ((await build.exited) !== 0) {
+      throw new Error(`bun run build:http failed:\n${await new Response(build.stderr).text()}`);
+    }
+    return "build/http-server.js";
+  })();
+  return nodeBundlePath;
+}
+
+/** Spawns the HTTP server on a free port: the TypeScript source under Bun, or the built bundle under Node. */
+async function spawnServer(env: Record<string, string>, runtime: Runtime) {
   const port = await freePort();
-  const proc = Bun.spawn(["bun", "run", "src/server/http-server.ts"], {
+  const command = runtime === "bun" ? ["bun", "run", "src/server/http-server.ts"] : ["node", await nodeBundle()];
+  const proc = Bun.spawn(command, {
     env: { PATH: process.env.PATH ?? "", MCP_PORT: String(port), ...env },
     stdout: "ignore",
     stderr: "pipe",
   });
+  return { port, proc };
+}
+
+/** Starts the HTTP server as a child process and waits until it is listening. */
+export async function startHttpServer(env: Record<string, string> = {}, runtime: Runtime = "bun"): Promise<RunningServer> {
+  const { port, proc } = await spawnServer(env, runtime);
   let output = "";
   const reader = proc.stderr.getReader();
   const decoder = new TextDecoder();
@@ -78,6 +106,34 @@ export async function startHttpServer(env: Record<string, string> = {}): Promise
       await pump.catch(() => {});
     },
   };
+}
+
+/** Runs the HTTP server with a config that should make it refuse to start; returns its exit code and stderr. */
+export async function startHttpServerExpectingExit(env: Record<string, string>, runtime: Runtime): Promise<{ code: number; logs: string }> {
+  const { proc } = await spawnServer(env, runtime);
+  const timer = setTimeout(() => proc.kill(), 15_000);
+  const [code, logs] = await Promise.all([proc.exited, new Response(proc.stderr).text()]);
+  clearTimeout(timer);
+  return { code, logs };
+}
+
+/**
+ * Sends a hand-written HTTP/1.1 request over a raw socket and returns the status code. Used
+ * for requests node:http will not produce, such as a repeated Host header.
+ */
+export function rawHttpStatus(port: number, head: string, address = "127.0.0.1"): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const socket = connect({ host: address, port });
+    let data = "";
+    socket.setTimeout(5_000, () => socket.destroy(new Error("raw request timed out")));
+    socket.on("connect", () => socket.write(`${head.replace(/\n/g, "\r\n")}Connection: close\r\n\r\n`));
+    socket.on("data", (chunk) => (data += chunk));
+    socket.on("error", reject);
+    socket.on("close", () => {
+      const status = /^HTTP\/1\.1 (\d{3})/.exec(data);
+      status ? resolve(Number(status[1])) : reject(new Error(`no HTTP status in response: ${JSON.stringify(data.slice(0, 200))}`));
+    });
+  });
 }
 
 export interface HttpResponse {

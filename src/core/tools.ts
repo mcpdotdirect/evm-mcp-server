@@ -430,7 +430,7 @@ export function registerEVMTools(server: McpServer) {
       inputSchema: {
         tokenAddress: z.string().describe("The ERC20 token contract address"),
         spenderAddress: z.string().describe("The address allowed to spend the token (usually a contract address)"),
-        ownerAddress: z.string().optional().describe("The owner address (defaults to the configured wallet)"),
+        ownerAddress: z.string().optional().describe("The owner address. Defaults to the configured wallet's address, which is derived from EVM_PRIVATE_KEY or EVM_MNEMONIC; this only reads the address and works with signing disabled."),
         network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
       },
       annotations: {
@@ -1100,7 +1100,7 @@ export function registerEVMTools(server: McpServer) {
       annotations: {
         title: "Approve Token Spending",
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: false,
         openWorldHint: true
       }
@@ -1234,7 +1234,7 @@ export function registerEVMTools(server: McpServer) {
       annotations: {
         title: "Sign Message",
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: true,
         openWorldHint: false
       }
@@ -1277,7 +1277,7 @@ export function registerEVMTools(server: McpServer) {
       annotations: {
         title: "Sign Typed Data (EIP-712)",
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: true,
         openWorldHint: false
       }

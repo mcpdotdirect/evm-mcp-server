@@ -9,6 +9,7 @@ import {
 } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { getChain, getRpcUrl } from '../chains.js';
+import { assertSigningEnabled } from '../signing.js';
 
 // Cache for clients to avoid recreating them for each request
 const clientCache = new Map<string, PublicClient>();
@@ -43,6 +44,7 @@ export function getPublicClient(network = 'ethereum'): PublicClient {
  * Create a wallet client for a specific network and private key
  */
 export function getWalletClient(privateKey: Hex, network = 'ethereum'): WalletClient {
+  assertSigningEnabled();
   const chain = getChain(network);
   const rpcUrl = getRpcUrl(network);
   const account = privateKeyToAccount(privateKey);
