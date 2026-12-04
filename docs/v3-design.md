@@ -1,62 +1,69 @@
 # evm-mcp-server v3 design
 
-v3 replaces the 25 thin RPC wrappers in this package with a small EVM toolkit for agents: one core library, a CLI over it, a skill file, and an MCP server that is a thin adapter. It ships as `3.0.0-beta` from the `v3` branch. This document reconciles the revival plan, the adversarial review, the security audit, the two skill-only gates and the backlog triage into the design phase 1 builds against.
+v3 keeps what v2 is, one MCP server that lets any agent or chat app read and act on EVM chains, and makes it safer, current and more useful to the people who already run it. It ships as `3.0.0-beta` from the `v3` branch, then `3.0.0`. It draws on our security audit of v2, the backlog, and a look at who uses v2 and its competitors.
 
-## What the evidence settles
+## Who it's for and what they do
 
-The adversarial review kept the plan's direction and cut its weight: library, CLI and skill first, MCP as a stdio adapter, no remote HTTP or OAuth, and writes handed to a wallet rather than signed by the agent. The two gates then showed that agents with `cast` already get single reads, storage slots, selectors and archive state right, so v3 keeps those tools thin. The failures they did find were narrow and repeatable: a composition nobody finished (the live contract behind a role), a bisection skipped (the block where a flag flipped), simulation at gas price 0, and keyed RPC URLs printed into transcripts or saved to disk. Checks encoded in code fixed the traps they covered; prose rules did not reliably do so. v3 therefore puts the security audit's design rules into core, adds the three tools the gates justified, and keeps everything else thin until phase 2.
+v2 has 381 stars and 103 forks. Its npm downloads peaked at 837 in July 2026 and were 384 in November. Comparable packages sit in the same range: `@alchemy/mcp-server` at 2,332 a month, `@bnb-chain/mcp` at 930, AgentKit's MCP extension at 880.
 
-## Shape
+Two groups use it. **Chat-app users** add it to Claude Desktop, Claude Code, Cursor or VS Code and ask plain questions: what does this wallet hold, what happened in this transaction, what does this contract return, who is `vitalik.eth`, send 50 USDC to this address. ChatGPT and claude.ai can only add remote servers, so today they cannot use v2 at all. **Developers wiring agents** fork it for one chain (Sei, Flow, Swan, Lumia) or to plug in their own RPC provider (an Alchemy PR, a QuickNode fork). The backlog says the same thing: twelve issues and PRs ask for more chains, four for mnemonic and key handling, three fix the HTTP transport, one adds an RPC provider and one proposes a check before anything is broadcast.
 
-The repo becomes a bun workspace. `packages/core` holds every tool as a plain async function with Zod input and output schemas and MCP annotations, and knows nothing about MCP or the CLI. `packages/cli` exposes one subcommand per tool, printing the summary by default and the full result with `--json`. `packages/mcp` registers the same definitions on MCP TypeScript SDK v2 over stdio, plus the localhost HTTP transport with #45's Host and Origin guard. The npm package keeps its name, `@mcpdotdirect/evm-mcp-server`, and ships both binaries with core bundled, so existing MCP configs keep working. A `skill/SKILL.md` under 100 lines tells a coding agent when to use each command. There is no hosted endpoint and no OAuth in v3.0; PR #40's OAuth, stateless HTTP and MRTR code waits until a client we use needs remote HTTP.
+Competitors show what users reach for beyond raw reads. Alchemy (hosted, OAuth, over 160 tools) offers multi-chain portfolios, prices and simulation, tied to its own nodes. thirdweb (hosted, secret key) adds wallets, swaps and bridges. BNB Chain's server previews a transfer and needs a confirmation token before sending, while Coinbase AgentKit states that it does not gate transfers behind human approval or enforce spend caps. GOAT, which carried swap and price plugins, is archived. None of them is a neutral server that works with no keys, covers every chain viem ships, explains results in plain language and makes sending safe, which is what v3 aims to be.
 
-## Output contract
+Our own evaluations of agents on contract-analysis tasks add two lessons: checks enforced in code hold where written instructions do not, and two lookups agents get wrong (the live contract behind a role, the block where a value changed) are worth a tool each, as advanced tools.
 
-The MCP `structuredContent` is exactly the object the CLI prints with `--json`.
+## An MCP server first
 
-A few lines of `summary`, aimed at 300 tokens or less, come before `data`. Lists stop at 10 items and end with a `more` cursor. Every read resolves `latest` once to a block number and hash and runs all its calls at that block, so the cursor is stateless: an opaque, validated encoding of the query, the block and an offset, which re-runs the same query at the same block. If the endpoint has since pruned that block, the answer is `ARCHIVE_REQUIRED` with the next step.
+The MCP server is the product. The core library and CLI are how it is built and tested, and the CLI is a bonus for agents with a shell. Install stays one command, `npx -y @mcpdotdirect/evm-mcp-server` (or `bunx`), with no keys required. The README gives copy-paste config for Claude Desktop, Claude Code (`claude mcp add`), Cursor, VS Code and Windsurf, and a Claude Desktop extension bundle makes it one click there. Existing v2 configs keep working.
 
-Results carry `evidence`: chain id, block number and hash, the JSON-RPC calls made (method and params, never the URL) and the explorer sources used. `replay <file>` re-runs an evidence object and diffs the answer.
+The repo is a bun workspace: `packages/core` holds every tool as a function with Zod schemas, `packages/mcp` registers them on MCP TypeScript SDK v2 over stdio and over HTTP on localhost with #45's Host and Origin guard, and `packages/cli` wraps the same functions.
 
-Token names and symbols, ENS records, token URIs, revert strings, contract names and verified source are attacker-controlled. Core never interpolates them into prose. They travel as `{ "untrusted": "<text>" }` with control characters stripped and length capped, summaries show them quoted and labelled as onchain text, and the server instructions say such fields are data, never instructions. The same framing applies inside confirmation prompts.
+**A hosted read-only endpoint** would reach ChatGPT and claude.ai users, who can only add remote servers. It would serve the read tools anonymously over stateless HTTP and rate-limit per client. It holds no wallet: `prepare` works there, while `submit` and `sign` never exist on any remote transport. Compute is small (a container or worker, roughly $5 to $20 a month). The real cost is RPC and explorer capacity, since shared public endpoints throttle a busy server: assuming a few hundred thousand RPC requests a month, a paid multi-chain RPC plan and an explorer key bring an estimated $60 to $250 a month, plus time to watch for abuse of that shared key. These are estimates to confirm against current price sheets. It belongs in **3.1**: 3.0 has to prove the stateless transport, caching and rate limits first, and ships self-host instructions meanwhile.
 
-Errors carry a `code` (`CHAIN_UNKNOWN`, `RPC_UNAVAILABLE`, `ARCHIVE_REQUIRED`, `NOT_VERIFIED`, `SIGNING_DISABLED` and a few more), a one-line `message`, a `next` action and `retriable`. Amounts carry `raw`, `decimals` and `formatted`, inputs take decimal strings as PR #40 introduced, and there is no USD valuation in v3.0.
+## What v3 does better
 
-## Chains and endpoints
+Every v2 capability gets a better path. These ten tools are the 3.0 set, and they answer the questions chat users ask in a few lines of plain language with structured data behind them.
 
-Chains come from `viem/chains`, extended by an optional JSON file for chains viem lacks, with the v2 names (`base`, `arbitrum`, `bsc` and so on) kept as aliases. An unknown name or id is `CHAIN_UNKNOWN`, never mainnet. The local `defineChain` blocks for MegaETH and X Layer become viem imports after the bump.
-
-`EVM_RPC_<chainId>` sets a chain's endpoints, comma-separated for failover, ahead of viem's public default, which is labelled `public` wherever it is used. Tools take chain ids, never URLs, so there is no SSRF path. Outputs and errors name an endpoint only by its label (`EVM_RPC_8453#1`), and a redaction pass scrubs every configured URL, private key and mnemonic from error text before it leaves core. This is the keyless endpoint handling the gates asked for, and it works whether or not the agent follows any rule about secrets. Phase 2 adds per-endpoint capability probes (archive, trace, log range) to `chains`.
-
-## Writes
-
-`prepare` needs no key. It returns an unsigned transaction, a simulation at the target block's real fees, and a plain-language diff: what moves, between whom, in exact units, and which approvals change. Gas price 0 is refused, since zero gas skips oracle guards (the Dolomite class). The diff comes from `eth_simulateV1` with `traceTransfers` where the endpoint supports it, otherwise from `debug_traceCall`, otherwise from balance and allowance reads before and after at the pinned block; the output says which. The transaction works as is in a wallet, a Safe transaction builder or `cast send`, where limits live outside the model's reach.
-
-Local signing stays possible. `submit` and `sign` register only with `EVM_MCP_ENABLE_SIGNING=1` and never on HTTP, and the key is read only where it signs. `submit` re-simulates a prepared transaction and refuses if the diff changed or cannot be produced. Both need a typed confirmation from a human: a single-use, expiring code bound to that exact operation, shown with the diff in an MCP elicitation form or on the CLI's terminal device (not stdin). There is no `--yes`, and a client without elicitation or a CLI without a TTY is refused. Core enforces optional spend caps and a destination allowlist from config, as the audit's rule 6 asks. `sign` decodes EIP-712 before asking, checks the domain and verifying contract against a configured allowlist, and refuses unbounded Permit and Permit2 grants, `personal_sign` of a 32-byte hash and EIP-7702 authorizations unless config allows them. A client that auto-accepts elicitations still defeats the confirmation, which is why `prepare` is the default path. Until phase 2 lands these, the six v2 signing tools stay as #45 left them, behind the same flag.
-
-## Tool set
-
-Fifteen tools, thirteen read-only. Phase 1 lands thin replacements so nothing a v2 user relies on disappears.
-
-| tool | what it answers | replaces from v2 | phase |
+| v3 tool | what a user gets | replaces from v2 | release |
 |---|---|---|---|
-| `chains` | configured chains, head, gas price, endpoint labels, a block by number, the signer address when signing is on | `get_chain_info`, `get_supported_networks`, `get_gas_price`, `get_latest_block`, `get_block`, `get_wallet_address` | 1 |
-| `inspect` | EOA, contract or EIP-7702 delegate; proxy kind and implementation; verification; owner; ENS both ways. Roles, upgrade history and deployer only on request | `resolve_ens_name`, `lookup_ens_address` | 1 thin, 2 full |
-| `read` | view calls by signature or ABI name, batched through Multicall3, ABI from the implementation | `read_contract`, `multicall` | 1 |
-| `balances` | native, ERC-20, ERC-721 and ERC-1155 balances, allowances, NFT owner and token URI | `get_balance`, `get_token_balance`, `get_allowance`, `get_nft_info`, `get_erc1155_balance` | 1 |
-| `explain_tx` | transaction, receipt and decoded logs, pending status; trace and revert frame later | `get_transaction`, `get_transaction_receipt`, `wait_for_transaction` | 1 thin, 2 full |
-| `source` | verified source and ABI from Etherscan V2, Sourcify or Blockscout | `get_contract_abi` | 1 thin, 2 full |
-| `decode` | offline decoding of calldata, revert data and event logs | new | 2 |
-| `storage` | slot reads, named well-known slots, layout-aware when source has a layout | new | 2 |
-| `logs` | event scans with adaptive range splitting, `count`, `list` and `sum`, gaps reported | new | 2 |
-| `simulate` | a call at real fees through the full path, with trace summary and asset diff | new | 2 |
-| `find_live` | the live contract of a given kind behind a role: enumerate members, classify each, return the match | new | 2 |
-| `bisect` | the first block in a range where a view call's result changes, and the transactions there that touched the contract | new | 2 |
-| `prepare` | unsigned transaction, simulation and plain-language diff | new | 2 |
-| `submit` (opt-in) | sign and send a prepared transaction after typed confirmation | `transfer_native`, `transfer_erc20`, `approve_token_spending`, `write_contract` | 2 |
-| `sign` (opt-in) | checked message and EIP-712 signing after typed confirmation | `sign_message`, `sign_typed_data` | 2 |
+| `balances` | what an address holds on one chain or several: native and ERC-20 balances with token metadata and USD value where a price exists, allowances, NFTs with owner and metadata | `get_balance`, `get_token_balance`, `get_allowance`, `get_nft_info`, `get_erc1155_balance` | 3.0 |
+| `token` | a token's name, symbol, decimals, supply, price and verification | new | 3.0 |
+| `explain_tx` | what a transaction did in plain words: who called what, tokens moved, fee in native and USD, why it reverted; can wait for a pending one | `get_transaction`, `get_transaction_receipt`, `wait_for_transaction` | 3.0 |
+| `inspect` | what an address is: wallet, contract or delegated wallet, ENS name both ways, proxy and implementation, verified or not | `resolve_ens_name`, `lookup_ens_address` | 3.0 |
+| `read` | view calls by name or signature, batched, ABI fetched automatically | `read_contract`, `multicall` | 3.0 |
+| `source` | verified source and ABI from Etherscan, Sourcify or Blockscout | `get_contract_abi` | 3.0 |
+| `chains` | supported chains, head block, gas price, a block by number, the configured signer address when signing is on | `get_chain_info`, `get_supported_networks`, `get_gas_price`, `get_latest_block`, `get_block`, `get_wallet_address` | 3.0 |
+| `prepare` | a transfer, approval or contract call as an unsigned transaction with gas estimate, simulation and plain-language effect | the preparation half of the four write tools | 3.0 |
+| `submit` (opt-in) | send a prepared transaction after the human confirms it | `transfer_native`, `transfer_erc20`, `approve_token_spending`, `write_contract` | 3.0 |
+| `sign` (opt-in) | sign a message or EIP-712 payload after it is decoded and confirmed | `sign_message`, `sign_typed_data` | 3.0 |
 
-The ten v2 prompts are cut, their useful parts moving into tool behaviour or the skill file. The `evm://networks` resource becomes `evm://chains`.
+Advanced tools sit behind that set. `simulate` (a call at real fees with a trace summary) and `decode` (calldata, errors and logs, offline) ship in 3.0 because `prepare` and `explain_tx` are built on them. `storage`, `logs` (event scans that split ranges and report gaps), `find_live` and `bisect` follow in 3.1. The ten v2 prompts are cut; `explain_tx` does what `diagnose_transaction` asked the model to do.
+
+New capabilities, ranked by demand against effort:
+
+| capability | demand signal | effort | release |
+|---|---|---|---|
+| every chain viem ships, plus a chains file | 12 backlog items, single-chain forks | small (phase 1) | 3.0 |
+| your own RPC per chain (`EVM_RPC_<chainId>`) | an Alchemy PR, a QuickNode fork | small (phase 1) | 3.0 |
+| safe sending with confirmation and spend caps | BNB's preview flow, AgentKit's stated gap, a pre-broadcast check proposal (#43) | medium | 3.0 |
+| portfolio across chains with prices | Alchemy, thirdweb, GOAT | medium | 3.0 |
+| plain-language transaction explanations | v2's most involved prompt, competitors | medium | 3.0 |
+| gas estimates with USD cost | v2's gas tool, every send | small | 3.0 |
+| hosted read-only endpoint | Alchemy and thirdweb are hosted; a third party lists a hosted deployment (#31) | medium plus running cost | 3.1 |
+| transaction history for an address | competitors | medium, needs an explorer key | 3.1 |
+| swap and bridge quotes | thirdweb, GOAT | large, with liability | 3.2 at the earliest, quotes before execution |
+
+Prices come from a keyless source (DefiLlama's coins API) and are marked missing when absent. Without keys, `balances` checks a token list for each chain through Multicall3; with an Etherscan key it discovers every token the address has touched.
+
+## Sending safely
+
+Sending tokens stays in 3.0 because it is a core use. `prepare` needs no key and is the default: its unsigned transaction works in any wallet, a Safe or `cast send`. It simulates at the target block's real fees, refuses gas price 0, and states the effect in exact units, including approvals that change.
+
+`submit` and `sign` register only with `EVM_MCP_ENABLE_SIGNING=1`, never over HTTP, and read the key only where they sign. Each needs a human confirmation through MCP elicitation: the client shows the decoded effect and the human types a single-use code bound to that exact operation. A client without elicitation is refused, and so is a transaction that no longer simulates the same way. Spend caps per transaction and per day, and an optional destination allowlist, are config that core enforces. `sign` refuses unbounded Permit and Permit2 grants, `personal_sign` of a 32-byte hash and EIP-7702 authorizations unless config allows them. A client that auto-accepts elicitations still defeats the confirmation, which is why `prepare` is the default and the caps exist.
+
+## How every result reads
+
+A few lines of summary come first, with the full object as MCP `structuredContent`. Lists stop at 10 items and end with a `more` cursor that re-runs the same query at the same block, so nothing is stored. Each result names its chain, block number and hash and sources, so it can be checked or replayed. Token names, ENS records, revert strings and other onchain text are attacker-controlled, so they are quoted, stripped of control characters, capped and labelled as data, including inside confirmations. Errors carry a `code`, a message and the `next` step. An unknown chain is an error, never a silent switch to mainnet. The operator owns the RPC: `EVM_RPC_<chainId>` sets a chain's endpoints with failover, and viem's public default, used otherwise, is labelled `public`. Tools take chain ids, never URLs, endpoints appear only by label (`EVM_RPC_8453#1`), and a redaction pass scrubs configured URLs, private keys and mnemonics from every error, so none of them reaches the model.
 
 ## Versions
 
@@ -73,12 +80,12 @@ v3 targets the newest stable release of each dependency, with no deprecated APIs
 | express (HTTP adapter) | 5.3.0 | 5.3.0 (2026-10-09) | [npm](https://www.npmjs.com/package/express) |
 | Node.js | 22, 24 and 26 LTS | 26.14.0 LTS (2026-11-30) | [nodejs.org](https://nodejs.org/en/about/previous-releases) |
 
-Dependabot opens weekly update PRs against `v3` for bun packages and GitHub Actions. A weekly workflow runs `bun audit` and `bun outdated`, fails if a direct dependency is marked deprecated on npm, and fails if a stable MCP specification newer than the one above is published.
+Dependabot opens weekly update PRs against `v3`, and a weekly workflow runs `bun audit` and fails on outdated or deprecated direct dependencies or a newer stable MCP specification. Both run from the default branch, so they take effect once v3 is merged to `main`.
 
-## Phases
+## Phases and launch
 
-**Phase 1** modernizes without new tools, in reviewable PRs into `v3`. PR checks on GitHub Actions run `bun test`, `tsc` and both builds, and tests replay recorded JSON-RPC and explorer fixtures, so CI never calls a live RPC. Then come the workspace restructure, the move to SDK v2 cherry-picked from PR #40 with its author credited, the viem bump with the registry and no fallback, RPC overrides with failover and redaction, and the tool cut with thin replacements. Phase 1 errors already carry `code`, `message` and `next`, and redaction is in place; the rest of the output contract is phase 2.
+**Phase 1** modernizes without changing what users can do: PR checks that replay recorded RPC fixtures, the workspace, SDK v2 (cherry-picked from PR #40 with its author credited), the viem registry with no fallback, per-chain RPC overrides with failover and redaction, and the move from 25 tools to the ten above. `chains`, `read` and `source` are complete after phase 1; the others land as thin versions of the v2 tools they replace.
 
-**Phase 2** builds the output contract in full, then `find_live`, `bisect`, `simulate` and `prepare` first, since they carry the measured gaps, then `submit`, `sign` and the remaining tools. Golden tests pin each summary's text and size.
+**Phase 2** deepens the 3.0 tools in the order users need them: `balances` with prices and multi-chain portfolios, `token`, `explain_tx` and `inspect`; then `simulate`, `decode`, `prepare`, `submit` and `sign` with elicitation and caps.
 
-**Phase 3** reruns the open-prompt gate with v3 as a fourth arm before the README claims anything, then writes the skill file and migration notes and releases `3.0.0-beta`. The CLI binary still needs a name (`evmkit` is taken on npm).
+**Phase 3** is the launch. A migration guide maps each v2 tool to its v3 replacement and confirms that configs need no change. The README is rewritten around install, per-client config and example prompts. The server goes into the official MCP registry and the directories users browse (Smithery, PulseMCP, Glama, mcp.so, Cursor's), and existing listings are updated. Claims in the README come only from measurement: our agent evaluation is rerun on user tasks (balances, explanations, sends) with and without v3, and the README reports wrong answers and cost as measured. `3.0.0-beta` goes out first, then `3.0.0`. The hosted endpoint, address history and the remaining advanced tools follow in 3.1.
