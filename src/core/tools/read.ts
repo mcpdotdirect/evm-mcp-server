@@ -4,13 +4,8 @@ import {
   type Abi, type AbiFunction, type AbiParameter, type Address, type Chain, type Hex, type PublicClient,
 } from 'viem';
 import { formatAbiItem } from 'viem/utils';
-<<<<<<< HEAD
-import { EvmError, toolErrorData, type ToolErrorData } from '../errors.js';
-=======
 import { positionalErrors, unnamed } from '../abi.js';
-import { getChain } from '../chains.js';
-import { EvmError, toEvmError, toolErrorData, type ToolErrorData } from '../errors.js';
->>>>>>> origin/feat/v3-read-source
+import { EvmError, toolErrorData, type ToolErrorData } from '../errors.js';
 import { findVerifiedContract, type SourceProvider } from '../explorers.js';
 import { onchainText, type ToolResult } from '../output.js';
 import { defineTool, READ_ONLY } from '../tool.js';
