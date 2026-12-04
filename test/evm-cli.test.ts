@@ -5,7 +5,9 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { custom, HttpRequestError, parseAbi } from "viem";
 import { main, parseArguments } from "../src/cli/main.js";
-import { callTool, findTool, tools } from "../src/core/index.js";
+import * as core from "../src/core/index.js";
+import { callTool, findTool, readTool, tools, type AnyTool } from "../src/core/index.js";
+import { toolDefinitions } from "../src/core/tools/index.js";
 import { setTransportProvider } from "../src/core/services/clients.js";
 import { fakeChain } from "./support/fake-chain.js";
 
@@ -95,6 +97,16 @@ describe("evm-cli", () => {
       const thrown = await callTool("read", read).catch((error: Error) => error);
       expect(thrown).toMatchObject({ code: "RPC_UNAVAILABLE" });
       expect(JSON.stringify({ ...thrown, message: (thrown as Error).message, stack: (thrown as Error).stack })).not.toContain("SuperSecretKey123");
+      // The exported definitions redact too, for a caller that runs one directly.
+      const direct = await readTool.run(read).catch((error: Error) => error);
+      expect(direct).toMatchObject({ code: "RPC_UNAVAILABLE" });
+      expect(JSON.stringify({ ...direct, message: (direct as Error).message, stack: (direct as Error).stack })).not.toContain("SuperSecretKey123");
+      expect(tools).toContain(readTool);
+      expect(tools.map((tool) => tool.name)).toEqual(toolDefinitions.map((tool) => tool.name));
+      // Each named export is the redacting copy in `tools`, and every tool has one.
+      const exported = Object.entries(core).filter(([name]) => name.endsWith("Tool") && name !== "callTool" && name !== "findTool").map(([, tool]) => tool as AnyTool);
+      expect(exported).toHaveLength(tools.length);
+      expect(exported.every((tool) => tools.includes(tool))).toBe(true);
     } finally {
       delete process.env.EVM_RPC_8453;
     }

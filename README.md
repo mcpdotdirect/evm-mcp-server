@@ -3,9 +3,9 @@
 [![npm](https://img.shields.io/npm/v/@mcpdotdirect/evm-mcp-server)](https://www.npmjs.com/package/@mcpdotdirect/evm-mcp-server)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 
-EVM MCP Server is a Model Context Protocol (MCP) server that lets an AI agent read Ethereum and other EVM chains. It is for developers who want an agent to look up balances, tokens, contracts and transactions across many EVM chains through one interface, without wiring each chain's RPC and explorer by hand.
+EVM MCP Server is a Model Context Protocol (MCP) server that lets an AI agent read Ethereum and other EVM chains, and prepare transactions for a person to sign. It is for developers who want an agent to look up balances, tokens, contracts and transactions across many EVM chains through one interface, without wiring each chain's RPC and explorer by hand.
 
-The server reads only. It never signs or sends a transaction, so you can connect an agent you do not fully trust. When a transaction does need to go out, the `prepare` tool builds it unsigned and hands it to a person to sign in their own wallet.
+The server never signs or sends a transaction, so you can connect an agent you do not fully trust. When a transaction does need to go out, the `prepare` tool builds it unsigned and hands it to a person to sign in their own wallet.
 
 ## Install and connect
 
@@ -86,7 +86,7 @@ npx -p @mcpdotdirect/evm-mcp-server evm-cli read --chain base \
 
 ## As a library: ./core
 
-`@mcpdotdirect/evm-mcp-server/core` exports every tool as a plain definition (its name, a Zod input schema, hints and a `run` function) with TypeScript types. `callTool` checks the input against the schema, runs the tool, redacts configured secrets from the answer, and throws an `EvmError` on failure.
+`@mcpdotdirect/evm-mcp-server/core` exports every tool as a plain definition (its name, a Zod input schema, hints and a `run` function) with TypeScript types. Each exported `run` redacts configured secrets from its answer and its errors. `callTool` also checks the input against the schema first, and throws an `EvmError` on failure.
 
 ```typescript
 import { callTool, tools } from "@mcpdotdirect/evm-mcp-server/core";
@@ -146,7 +146,7 @@ Treat onchain strings as untrusted. Token names and symbols, NFT metadata, ENS r
 
 ## Contributing
 
-Issues and pull requests are welcome at [github.com/mcpdotdirect/evm-mcp-server](https://github.com/mcpdotdirect/evm-mcp-server). To get set up, clone the repository, run `bun install`, and run the tests with `bun test`. Each tool is a plain function in `src/core/tools/`, registered through `src/mcp/tools.ts`. The MCP layer lives in `src/mcp/`, and the chain registry in `src/core/chains.ts`.
+Issues and pull requests are welcome at [github.com/mcpdotdirect/evm-mcp-server](https://github.com/mcpdotdirect/evm-mcp-server). To get set up, clone the repository, run `bun install`, and run the tests with `bun test`. Each tool is a plain function in `src/core/tools/`, listed in `toolDefinitions` in `src/core/tools/index.ts`, which the MCP server registers and the `./core` entry exports. The MCP layer lives in `src/mcp/`, and the chain registry in `src/core/chains.ts`.
 
 Report security issues privately by emailing info@mcp.direct rather than opening a public issue, so they can be fixed before they are disclosed.
 

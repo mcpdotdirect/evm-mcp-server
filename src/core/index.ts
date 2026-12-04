@@ -1,32 +1,47 @@
 /**
  * The library entry, published as `@mcpdotdirect/evm-mcp-server/core`. Every tool is a plain
- * definition: a name, a Zod input schema, behaviour hints and a `run` function. `callTool` is the
- * way in for callers that do not check input themselves: it validates the input, runs the tool,
- * and redacts configured secrets from the answer and from any error, as the MCP server does.
+ * definition: a name, a Zod input schema, behaviour hints and a `run` function. Each exported
+ * `run` redacts configured secrets from its answer and from any error, as the MCP server does.
+ * `callTool` also validates the input first, for callers that do not check it themselves.
  */
 import { EvmError, toEvmError } from './errors.js';
 import type { ToolResult } from './output.js';
 import { redactError, redactValue } from './redact.js';
-import type { ToolDefinition } from './tool.js';
-import { balancesTool } from './tools/balances.js';
-import { chainsTool } from './tools/chains.js';
-import { explainTxTool } from './tools/explain-tx.js';
-import { inspectTool } from './tools/inspect.js';
-import { prepareTool } from './tools/prepare.js';
-import { readTool } from './tools/read.js';
-import { sourceTool } from './tools/source.js';
-import { tokenTool } from './tools/token.js';
+import type { AnyTool } from './tool.js';
+import * as definitions from './tools/index.js';
 
 export { EvmError, type EvmErrorCode } from './errors.js';
 export type { Amount, Meta, ToolResult } from './output.js';
-export type { ToolDefinition, ToolHints } from './tool.js';
-export { balancesTool, chainsTool, explainTxTool, inspectTool, prepareTool, readTool, sourceTool, tokenTool };
+export type { AnyTool, ToolDefinition, ToolHints } from './tool.js';
 
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-export type AnyTool = ToolDefinition<any, any>;
+/** A copy of a tool whose `run` never returns or throws a configured secret. */
+function redacting(tool: AnyTool): AnyTool {
+  return {
+    ...tool,
+    async run(input: unknown) {
+      try {
+        return redactValue(await tool.run(input));
+      } catch (error) {
+        throw redactError(toEvmError(error));
+      }
+    },
+  };
+}
 
-/** Every tool, in the order the MCP server lists them. */
-export const tools: readonly AnyTool[] = [chainsTool, inspectTool, tokenTool, balancesTool, explainTxTool, readTool, sourceTool, prepareTool];
+/** Every tool, in the order the MCP server lists them, each with a redacting `run`. */
+export const tools: readonly AnyTool[] = definitions.toolDefinitions.map(redacting);
+
+/** The redacting copy of a tool, with the tool's own type. */
+const exported = <T extends AnyTool>(tool: T): T => tools[definitions.toolDefinitions.indexOf(tool)] as T;
+
+export const chainsTool: typeof definitions.chainsTool = exported(definitions.chainsTool);
+export const inspectTool: typeof definitions.inspectTool = exported(definitions.inspectTool);
+export const tokenTool: typeof definitions.tokenTool = exported(definitions.tokenTool);
+export const balancesTool: typeof definitions.balancesTool = exported(definitions.balancesTool);
+export const explainTxTool: typeof definitions.explainTxTool = exported(definitions.explainTxTool);
+export const readTool: typeof definitions.readTool = exported(definitions.readTool);
+export const sourceTool: typeof definitions.sourceTool = exported(definitions.sourceTool);
+export const prepareTool: typeof definitions.prepareTool = exported(definitions.prepareTool);
 
 export function findTool(name: string): AnyTool | undefined {
   return tools.find(tool => tool.name === name);

@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { withRedaction } from "./redaction.js";
 import { registerCoreTool } from "./register.js";
-import { tools } from "../core/index.js";
+import { toolDefinitions } from "../core/tools/index.js";
 
 /**
  * Registers every tool. Each lives in src/core/tools and answers in the 3.0 format through
@@ -12,5 +12,5 @@ import { tools } from "../core/index.js";
  */
 export function registerEVMTools(mcpServer: McpServer) {
   const server = withRedaction(mcpServer);
-  for (const tool of tools) registerCoreTool(server, tool);
+  for (const tool of toolDefinitions) registerCoreTool(server, tool);
 }
