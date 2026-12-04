@@ -29,7 +29,12 @@ function fail(message: string): never {
   process.exit(1);
 }
 
-const PORT = Number.parseInt(process.env.MCP_PORT || "3001", 10);
+const PORT_TEXT = process.env.MCP_PORT?.trim() || "3001";
+// Port 0 would bind a random port that no client is configured to reach.
+if (!/^\d{1,5}$/.test(PORT_TEXT) || Number(PORT_TEXT) < 1 || Number(PORT_TEXT) > 65535) {
+  fail(`Invalid MCP_PORT: ${JSON.stringify(PORT_TEXT)} is not a port number from 1 to 65535.`);
+}
+const PORT = Number(PORT_TEXT);
 let HOST: string;
 let ALLOWED_HOSTNAMES: Set<string>;
 try {

@@ -146,6 +146,14 @@ for (const runtime of RUNTIMES) {
       }
     });
 
+    test("refuses to start when MCP_PORT is not a port number", async () => {
+      for (const port of ["abc", "3001x", "-1", "0", "65536", "1e3"]) {
+        const { code, logs } = await startHttpServerExpectingExit({ MCP_PORT: port }, runtime);
+        expect(code, port).toBe(1);
+        expect(logs, port).toContain("Invalid MCP_PORT");
+      }
+    });
+
     test("refuses to start when MCP_HOST is not a bare host or address", async () => {
       for (const host of ["127.999.999.999", "localhost:3001", "evil.com@127.0.0.1"]) {
         const { code, logs } = await startHttpServerExpectingExit({ MCP_HOST: host }, runtime);

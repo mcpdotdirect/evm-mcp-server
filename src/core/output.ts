@@ -47,15 +47,17 @@ const DECIMAL = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
  */
 export function parseAmount(value: string, decimals: number): bigint {
   const trimmed = value.trim();
-  const fraction = trimmed.split('.')[1] ?? '';
-  if (!DECIMAL.test(trimmed) || fraction.length > decimals) {
+  const [whole, fraction = ''] = trimmed.split('.');
+  // Trailing zeros round nothing away, so "1.50" fits a token with one decimal.
+  const digits = fraction.replace(/0+$/, '');
+  if (!DECIMAL.test(trimmed) || digits.length > decimals) {
     throw new EvmError(
       'INVALID_INPUT',
       `Amount ${JSON.stringify(value.slice(0, 64))} is not a decimal string with at most ${decimals} decimals`,
       'Pass the amount as a string of digits with an optional fraction, such as "1.5"'
     );
   }
-  return parseUnits(trimmed, decimals);
+  return parseUnits(digits ? `${whole}.${digits}` : whole, decimals);
 }
 
 export const MAX_ONCHAIN_TEXT = 256;
