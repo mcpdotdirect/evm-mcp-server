@@ -44,7 +44,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.22.0",
     "express": "^4.21.2",
-    "viem": "^2.39.3",
+    "viem": "2.58.8",
     "zod": "^3.24.3"
   },
   "keywords": [

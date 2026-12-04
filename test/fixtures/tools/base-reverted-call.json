@@ -42,6 +42,6 @@
   ],
   "output": {
     "isError": true,
-    "text": "Error reading contract: The contract function \"transfer\" reverted with the following reason:\nERC20: transfer from the zero address\n\nContract Call:\n  address:   0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\n  function:  transfer(address, uint256)\n  args:              (0x0000000000000000000000000000000000000001, 1000000000000000)\n\nDocs: https://viem.sh/docs/contract/readContract\nVersion: viem@2.39.3"
+    "text": "Error reading contract: The contract function \"transfer\" reverted with the following reason:\nERC20: transfer from the zero address\n\nContract Call:\n  address:   0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\n  function:  transfer(address, uint256)\n  args:              (0x0000000000000000000000000000000000000001, 1000000000000000)\n\nDocs: https://viem.sh/docs/contract/readContract\nDetails: execution reverted: ERC20: transfer from the zero address\nVersion: viem@2.58.8"
   }
 }
