@@ -1133,7 +1133,7 @@ export function registerEVMTools(server: McpServer) {
       try {
         const privateKey = getConfiguredPrivateKey();
         const senderAddress = getWalletAddressFromKey();
-        const txHash = await services.approveERC20(tokenAddress as Address, spenderAddress as Address, amount, privateKey, network);
+        const result = await services.approveERC20(tokenAddress as Address, spenderAddress as Address, amount, privateKey, network);
         return {
           content: [{
             type: "text",
@@ -1142,8 +1142,10 @@ export function registerEVMTools(server: McpServer) {
               tokenAddress,
               owner: senderAddress,
               spender: spenderAddress,
-              approvalAmount: amount,
-              txHash,
+              approvalAmount: result.amount.formatted,
+              symbol: result.token.symbol,
+              decimals: result.token.decimals,
+              txHash: result.txHash,
               message: "Approval transaction sent. Use get_transaction_receipt to check confirmation."
             }, null, 2)
           }]
