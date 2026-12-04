@@ -72,15 +72,15 @@ function jsonForScript(value: unknown): string {
 }
 
 function renderExpired(): Page {
-  return page("<h1>This review link is no longer valid</h1><p>It was already used, or it expired. Ask your assistant to prepare the transaction again.</p>", "");
+  return page(`<h1>This review link is no longer valid</h1><p class="muted">It was already used, or it expired. Ask your assistant to prepare the transaction again.</p>`, "");
 }
 
 function renderReview(request: ReviewPageRequest, expiresAt: number): Page {
   const warnings = request.warnings.map((w) => `<li>${htmlEscape(w)}</li>`).join("");
-  const row = (label: string, value: string) => `<div class="row"><span class="k">${htmlEscape(label)}</span><span class="v">${htmlEscape(value)}</span></div>`;
+  const row = (label: string, value: string, kind = "") => `<div class="row"><span class="k">${htmlEscape(label)}</span><span class="v${kind}">${htmlEscape(value)}</span></div>`;
   const body = `
     <h1>Review and sign</h1>
-    ${warnings ? `<ul class="warn">${warnings}</ul>` : ""}
+    ${warnings ? `<ul class="warn" aria-label="Warnings">${warnings}</ul>` : ""}
     <p class="effect">${htmlEscape(`${request.effect.charAt(0).toUpperCase()}${request.effect.slice(1)}, on ${request.network}.`)}</p>
     <div class="card">
       <div class="card-title">Your wallet should show</div>
@@ -90,9 +90,9 @@ function renderReview(request: ReviewPageRequest, expiresAt: number): Page {
       ${request.counterparty ? row(request.counterparty.label, request.counterparty.address) : ""}
       ${row("Transaction to", request.to)}
       ${row("Value (wei)", request.value)}
-      ${row("Calldata", request.data)}
+      ${row("Calldata", request.data, " code")}
     </div>
-    <p class="muted">Nothing is signed until you approve in your own wallet. Match this against what your wallet shows, and reject it if anything differs.</p>
+    <p class="muted"><span class="never">Nothing is signed</span> until you approve in your own wallet. Match this against what your wallet shows, and reject it if anything differs.</p>
     <button id="go" type="button">Connect wallet and send</button>
     <p id="status" class="status" role="status"></p>
     <script type="application/json" id="tx">${jsonForScript({
@@ -157,6 +157,9 @@ function renderReview(request: ReviewPageRequest, expiresAt: number): Page {
   return page(body, script);
 }
 
+/** The blocky "mcp" mark, drawn inline so the page loads nothing from outside. */
+const WORDMARK = `<svg viewBox="0 0 19 6.5" role="img" aria-label="mcp" fill="currentColor"><path fill-rule="evenodd" d="M0 0h7v5H0zM2 1.5h1V5H2zM4 1.5h1V5H4zM8 0h4v1.5h-2.2v2H12V5H8zM13 0h5v4.5h-3v2h-2zM15 1.3h1.5v1.9H15z"/></svg>`;
+
 /** The page shell: a fresh nonce for the one inline script and the one style block, no external resources. */
 function page(body: string, script: string): Page {
   const nonce = randomBytes(16).toString("base64");
@@ -167,26 +170,52 @@ function page(body: string, script: string): Page {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Review and sign</title>
 <style nonce="${nonce}">
-  :root { color-scheme: light dark; }
-  body { font: 15px/1.5 system-ui, sans-serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; }
-  h1 { font-size: 1.3rem; }
-  .warn { background: #3a0d1a; color: #ffd7e0; border: 1px solid #ff3c74; border-radius: 8px; padding: .6rem 1rem; }
-  .effect { font-weight: 600; }
-  .card { border: 1px solid #888; border-radius: 8px; padding: .5rem 1rem; margin: 1rem 0; }
-  .card-title { font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; opacity: .7; margin: .3rem 0 .6rem; }
-  .row { display: flex; gap: 1rem; padding: .25rem 0; border-top: 1px solid #8884; }
-  .row:first-of-type { border-top: 0; }
-  .k { flex: 0 0 8rem; opacity: .7; }
-  .v { flex: 1; word-break: break-all; font-family: ui-monospace, monospace; }
-  .muted { opacity: .75; font-size: .9rem; }
-  button { font-size: 1rem; padding: .6rem 1.2rem; border-radius: 8px; border: 0; background: #62c4ff; color: #04121f; cursor: pointer; }
-  button:disabled { opacity: .5; cursor: default; }
-  .status { word-break: break-all; }
-  .status.ok { color: #39d98a; } .status.err { color: #ff3c74; }
+  /* The mcp.direct look: a dark terminal, monospace, pink for danger and blue for the one action. */
+  :root {
+    color-scheme: dark;
+    --bg: #0b0b0b; --fg: #fff; --muted: #a3abba; --line: #4a4a4a; --code: #1a1a1d;
+    --pink: #ff3c74; --blue: #62c4ff; --green: #39d98a;
+    --mono: Menlo, Monaco, "Lucida Console", "Liberation Mono", "DejaVu Sans Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body { font: 14px/1.6 var(--mono); color: var(--fg); background: var(--bg); max-width: 720px; margin: 0 auto; padding: 2rem 1rem 3rem; }
+  header { display: flex; align-items: center; gap: .9rem; padding-bottom: 1rem; margin-bottom: 1.5rem; border-bottom: 1px solid var(--line); }
+  header svg { height: 22px; width: auto; color: var(--fg); flex: none; }
+  header .name { font-weight: 700; }
+  header .tag { color: var(--muted); }
+  header .tag b { color: var(--fg); white-space: nowrap; }
+  h1 { font-size: 1.05rem; margin: 0 0 1rem; }
+  h1::before { content: "$ "; color: var(--blue); }
+  .warn { list-style: none; margin: 0 0 1.25rem; padding: .75rem 1rem; color: var(--pink); border: 1px solid var(--pink); border-left-width: 4px; }
+  .warn li + li { margin-top: .5rem; color: var(--fg); }
+  .effect { font-weight: 700; margin: 0 0 1.25rem; }
+  .card { position: relative; border: 1px solid var(--line); padding: 1rem 1rem .5rem; margin: 0 0 1.25rem; }
+  .card-title { position: absolute; top: -.75em; left: .75rem; padding: 0 .4rem; background: var(--bg); color: var(--muted); }
+  .row { display: flex; gap: 1rem; padding: .4rem 0; border-top: 1px dashed var(--line); }
+  .card-title + .row { border-top: 0; }
+  .k { flex: 0 0 9.5rem; color: var(--muted); }
+  .v { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .v.code { background: var(--code); padding: .25rem .5rem; color: var(--muted); }
+  .muted { color: var(--muted); }
+  .never { color: var(--blue); }
+  button { font: inherit; font-weight: 700; padding: .6rem 1.2rem; border: 1px solid var(--blue); background: transparent; color: var(--blue); cursor: pointer; }
+  button:hover:not(:disabled), button:focus-visible { background: var(--blue); color: var(--bg); outline: none; }
+  button:disabled { border-color: var(--line); color: var(--muted); cursor: default; }
+  .status { overflow-wrap: anywhere; }
+  .status:not(:empty)::before { content: "> "; color: var(--muted); }
+  .status.ok { color: var(--green); } .status.err { color: var(--pink); }
+  @media (max-width: 560px) { .row { flex-direction: column; gap: .1rem; } .k { flex: none; } }
 </style>
 </head>
 <body>
+<header>
+  ${WORDMARK}
+  <div><div class="name">evm-mcp-server</div><div class="tag">prepares transactions &middot; <b>never signs</b></div></div>
+</header>
+<main>
 ${body}
+</main>
 ${script ? `<script nonce="${nonce}">${script}</script>` : ""}
 </body>
 </html>`;
