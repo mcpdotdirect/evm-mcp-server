@@ -1,6 +1,6 @@
 # evm-mcp-server v3 design
 
-v3 keeps what v2 is, one MCP server that lets any agent or chat app read and act on EVM chains, and rebuilds it for the people who use it today. It ships as `3.0.0-beta` from the `v3` branch, then `3.0.0`.
+v3 keeps what v2 is, one MCP server that lets any agent or chat app read and act on EVM chains, and rebuilds it for the people who use it today. It is a semver-major release: work lands on the `v3` branch, release candidates go to npm's `next` tag, and `3.0.0` ships from `main`.
 
 ## Who it's for and what they do
 
@@ -10,7 +10,7 @@ v2 has 381 stars, 103 forks and 384 npm downloads in November 2026 (837 at the J
 
 ## An MCP server first
 
-The MCP server is the product. Install stays one command, `npx -y @mcpdotdirect/evm-mcp-server`, with no keys required, plus a `.mcpb` bundle for Claude Desktop, and the README gives copy-paste config for Claude Desktop, Claude Code (`claude mcp add`), Cursor, VS Code and Windsurf. Existing v2 configs keep working.
+The MCP server is the product. Install stays one command, `npx -y @mcpdotdirect/evm-mcp-server`, with no keys required, plus a `.mcpb` bundle for Claude Desktop, and the README gives copy-paste config for Claude Desktop, Claude Code (`claude mcp add`), Cursor, VS Code and Windsurf. Read-only v2 client configs keep working; what breaks is listed under the launch plan.
 
 It stays one npm package with internal modules: `src/core` holds every tool as a function with Zod schemas and transport-neutral hints (read-only, destructive, idempotent), `src/mcp` registers them, and `src/cli` wraps the same functions for agents with a shell and for tests. The package exports `./core` for library users and ships two binaries.
 
@@ -77,13 +77,13 @@ Confirmation uses MCP's multi round-trip pattern for both `submit` and `sign`. B
 
 `sign` decodes every payload and refuses unlisted domains, domains without a chain id, Seaport orders, `SafeTx` payloads, `personal_sign` unless the policy enables it and always for a 32-byte hash, EIP-7702 authorizations, and Permit or Permit2 grants above a cap or to an unlisted spender.
 
-The six v2 signing tools, which act without confirmation, leave the `v3` branch in phase 1. v2 users keep them on `main` until 3.0 ships this path.
+The six v2 signing tools, which act without confirmation, leave the `v3` branch in phase 1. v2 users keep them on `main` until `3.0.0` is released.
 
 ## How every result reads
 
 The text content is a short plain-language summary. `structuredContent` carries the data, a `meta` object (chain id, block number and hash, endpoint label, sources) and `truncated` when a list was cut; lists take `limit` and `offset`. Amounts come out as `{raw, decimals, formatted}` and go in as decimal strings, never floats. Token names, ENS records, revert strings and other onchain text are attacker-controlled: control and bidirectional-override characters are stripped, quotes escaped, length capped at 256, and a token symbol always appears next to its checksummed address. Verified source keeps its formatting inside a fenced block with explicit truncation. Errors carry a `code`, a message, the `next` step and whether a retry may help.
 
-An unknown chain is an error, never a silent switch to mainnet, and ENS names resolve on Ethereum mainnet whatever chain a tool targets. The operator owns the RPC: `EVM_RPC_<chainId>` sets a chain's endpoints with failover, `EVM_CHAINS_FILE` adds chains, and viem's public default is labelled `public`. Tools take chain ids, never URLs, endpoints appear only by label (`EVM_RPC_8453#1`), and every result is scrubbed of configured URLs, private keys, mnemonics and `ETHERSCAN_API_KEY`.
+An unknown chain is an error, never a silent switch to mainnet, and ENS names resolve on Ethereum mainnet whatever chain a tool targets. The operator owns the RPC: `EVM_RPC_<chainId>` sets a chain's endpoints with failover, `EVM_CHAINS_FILE` adds chains, and viem's public default is labelled `public`. Tools take a chain id or name, never a URL, endpoints appear only by label (`EVM_RPC_8453#1`), and every result is scrubbed of configured URLs, private keys, mnemonics and `ETHERSCAN_API_KEY`.
 
 ## Versions
 
@@ -111,4 +111,19 @@ Express leaves with the move to `@modelcontextprotocol/node`, and the deprecated
 
 **Phase 2** deepens the 3.0 tools in the order users need them: `balances` with prices and multi-chain portfolios, `token`, `explain_tx` and `inspect`; then `prepare`, and `submit` and `sign` with the policy file and confirmation.
 
-**Phase 3** is the launch: a migration guide from each v2 tool to its replacement and to the policy file (read-only configs need no change), a README built around install, per-client config and example prompts, the `.mcpb` bundle, and listings in the official MCP registry, Smithery, PulseMCP, Glama, mcp.so and Cursor's directory. README claims come from a new evaluation of user tasks (balances, explanations, sends) run against v2 and v3; the existing one covers contract analysis. `3.0.0-beta` goes out first, then `3.0.0`; the hosted endpoint, address history and advanced tools follow in 3.1.
+**Phase 3** is the launch: a migration guide from each v2 tool to its replacement and to the policy file (read-only configs need no change), a README built around install, per-client config and example prompts, the `.mcpb` bundle, and listings in the official MCP registry, Smithery, PulseMCP, Glama, mcp.so and Cursor's directory. README claims come from a new evaluation of user tasks (balances, explanations, sends) run against v2 and v3; the existing one covers contract analysis. The hosted endpoint, address history and advanced tools follow in 3.1.
+
+**Releasing 3.0.0.** Publishing goes through the existing tag workflow: an admin tags a commit prepared by `bun run release:prepare`, and a prerelease version goes to npm's `next` dist-tag. That workflow only accepts tags on `main`'s mainline, so `v3`'s copy of it gains one allowance in phase 2: a `3.0.0-rc.N` version may be tagged on `v3`'s mainline and always publishes to `next`. Stable versions still need `main`, and the allowance is removed when `v3` merges. Each rc comes from a `release:prepare` PR into `v3`, and `latest` stays on 2.x for anyone not opting in. When phase 3 is done and a release candidate has gone through its test period with no blocking report, `v3` merges into `main` and `v3.0.0` is tagged on that release PR's merge commit, publishing as `latest`. v2 gets no release after that unless a security fix needs one, which would need the same kind of allowance with its own dist-tag.
+
+**Breaking changes and migration.** Every PR that breaks v2 behavior uses a `!` commit type or a `BREAKING CHANGE:` footer, so the changelog collects the list without a separate document to keep in sync. The list as designed:
+
+- v2's 25 tool names are replaced by the ten above, and three kept prompts are rewritten onto them while seven are removed;
+- the six v2 signing tools are gone, and sending needs `EVM_MCP_ENABLE_SIGNING=1`, an `EVM_SIGNING_POLICY` file and a stdio client that can confirm;
+- an unrecognised network is an error instead of mainnet, and chains viem has retired, such as Goerli and Holesky, are no longer listed;
+- text content is a plain-language summary instead of JSON, data moves to `structuredContent`, and amounts are `{raw, decimals, formatted}` out and decimal strings in;
+- errors carry a `code`, the `next` step and whether a retry may help;
+- onchain text is sanitized and capped at 256 characters;
+- HTTP is stateless with no sessions, and a non-loopback `MCP_HOST` stops the server at startup;
+- Node 22 or later is required, and the logging capability is removed.
+
+The migration guide, `docs/migrating-to-v3.md`, is drafted when phase 2 starts so release candidates carry it, and finished in phase 3 from that list. It has a row per v2 tool with the v3 call that replaces it and an example, the new environment variables, a starter policy file, and a client config before and after. The README and the 2.x README link to it.
