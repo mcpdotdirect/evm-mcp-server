@@ -4,6 +4,7 @@ import {
   type Abi, type AbiFunction, type AbiParameter, type Address, type Chain, type Hex, type PublicClient,
 } from 'viem';
 import { formatAbiItem } from 'viem/utils';
+import { positionalErrors, unnamed } from '../abi.js';
 import { checkedAddress, looksLikeAddress } from '../address.js';
 import { EvmError, toolErrorData, type ToolErrorData } from '../errors.js';
 import { findVerifiedContract, type SourceProvider } from '../explorers.js';
@@ -273,12 +274,14 @@ export function jsonValue(param: AbiParameter, value: unknown, cut: Cut = { trun
 
 /**
  * Several values as an object when every one has its own name, or else an array, so a repeated
- * name can never hide a value.
+ * name, or one every object already has (`__proto__`, `constructor`), can never hide a value.
  */
 export function fields(params: readonly AbiParameter[], values: readonly unknown[], cut: Cut, text: TextView = asOnchainText): unknown {
   const converted = params.map((param, index) => jsonValue(param, values[index], cut, text));
   const names = params.map(param => (param.name ? onchainText(param.name) : ''));
-  if (params.length > 0 && names.every(Boolean) && new Set(names).size === names.length) return Object.fromEntries(names.map((name, index) => [name, converted[index]]));
+  if (params.length > 0 && names.every(name => name && !(name in Object.prototype)) && new Set(names).size === names.length) {
+    return Object.fromEntries(names.map((name, index) => [name, converted[index]]));
+  }
   return converted;
 }
 
@@ -337,7 +340,7 @@ async function execute(client: PublicClient, chain: Chain, plans: CallPlan[], bl
       if (plan.args.length !== item.inputs.length) {
         throw new EvmError('INVALID_INPUT', `${onchainText(formatAbiItem(item))} takes ${item.inputs.length} arguments, not ${plan.args.length}`, 'Pass one argument per parameter');
       }
-      return { address, item, standard: source === 'erc20', abi: [item, ...errors] as Abi, args: item.inputs.map((param, index) => coerce(param, plan.args[index])) };
+      return { address, item, standard: source === 'erc20', abi: [{ ...item, outputs: unnamed(item.outputs) }, ...positionalErrors(errors)] as Abi, args: item.inputs.map((param, index) => coerce(param, plan.args[index])) };
     } catch (error) {
       return { error };
     }

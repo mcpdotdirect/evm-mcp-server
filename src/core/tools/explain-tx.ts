@@ -3,6 +3,8 @@ import {
   decodeEventLog, decodeFunctionData, erc20Abi, getAddress, parseAbi, toFunctionSelector,
   type Abi, type AbiFunction, type Address, type Hex, type Log, type Transaction, type TransactionReceipt,
 } from 'viem';
+import { formatAbiItem } from 'viem/utils';
+import { unnamed } from '../abi.js';
 import { getChain } from '../chains.js';
 import { verifiedFunctions, type SourceProvider } from '../explorers.js';
 import { getPublicClient } from '../services/clients.js';
@@ -160,9 +162,9 @@ async function calledFunction(chainId: number, to: Address, data: Hex, cut: Cut)
   const { matches, explorerUnavailable } = await verifiedFunctions(chainId, to, selector);
   for (const { item, abi, provider } of matches) {
     try {
-      const { args = [] } = decodeFunctionData({ abi: [item], data });
-      const signature = `${item.name}(${item.inputs.map(param => param.type).join(',')})`;
-      return { function: onchainText(signature), selector, args: fields(item.inputs, args, cut), abi, source: provider };
+      // Decoded by position: viem would drop an argument or tuple component named __proto__.
+      const { args = [] } = decodeFunctionData({ abi: [{ ...item, inputs: unnamed(item.inputs) }], data });
+      return { function: onchainText(formatAbiItem(item)), selector, args: fields(item.inputs, args, cut), abi, source: provider };
     } catch {
       // The calldata does not decode against the verified inputs; try the next ABI.
     }
