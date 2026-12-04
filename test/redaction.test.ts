@@ -173,6 +173,14 @@ describe("redactError and redactValue", () => {
     expect(redactError(new Getter(), redact).message).toBe("getter EVM_RPC_1#1");
   });
 
+  test("keeps a field named __proto__ or constructor as a field", () => {
+    const data = JSON.parse('{"value":{"__proto__":"5","constructor":"6","b":"7"}}');
+    const out = redactValue(data) as { value: Record<string, unknown> };
+    expect(Object.getPrototypeOf(out.value)).toBe(Object.prototype);
+    expect(Object.keys(out.value)).toEqual(["__proto__", "constructor", "b"]);
+    expect(JSON.stringify(out)).toBe('{"value":{"__proto__":"5","constructor":"6","b":"7"}}');
+  });
+
   test("handles a cycle without recursing forever", () => {
     process.env.EVM_RPC_1 = env.EVM_RPC_1;
     try {
