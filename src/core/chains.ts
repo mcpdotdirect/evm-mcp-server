@@ -125,7 +125,7 @@ const ChainsFileSchema = z.object({
       symbol: z.string().min(1),
       decimals: z.number().int().min(0).max(36),
     }),
-    rpcUrls: z.array(z.string().url()).min(1),
+    rpcUrls: z.array(z.string().url().refine(url => /^https?:$/.test(new URL(url).protocol), 'must be an http or https URL')).min(1),
     blockExplorer: z.string().url().optional(),
     testnet: z.boolean().optional(),
   })),

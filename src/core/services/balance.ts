@@ -6,6 +6,7 @@ import {
   getContract
 } from 'viem';
 import { getPublicClient } from './clients.js';
+import { redactedMessage } from '../rpc.js';
 import { readContract } from './contracts.js';
 import { resolveAddress } from './ens.js';
 
@@ -163,7 +164,7 @@ export async function isNFTOwner(
     
     return actualOwner.toLowerCase() === ownerAddress.toLowerCase();
   } catch (error: any) {
-    console.error(`Error checking NFT ownership: ${error.message}`);
+    console.error(`Error checking NFT ownership: ${redactedMessage(error)}`);
     return false;
   }
 }
