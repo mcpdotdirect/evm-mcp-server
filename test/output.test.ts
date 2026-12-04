@@ -18,6 +18,9 @@ describe("amounts", () => {
     expect(parseAmount("1.5", 6)).toBe(1_500_000n);
     expect(parseAmount(" 42 ", 18)).toBe(42n * 10n ** 18n);
     expect(parseAmount("0.000001", 6)).toBe(1n);
+    expect(parseAmount("1.50", 1)).toBe(15n);
+    expect(parseAmount("7.000", 0)).toBe(7n);
+    expect(() => parseAmount("1.05", 1)).toThrow(EvmError);
     for (const bad of ["1e18", "-1", ".5", "1.", "0x10", "1,5", "", "01", "1.0000001"]) {
       expect(() => parseAmount(bad, 6), bad).toThrow(EvmError);
     }
