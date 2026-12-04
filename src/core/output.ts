@@ -39,6 +39,12 @@ export function amount(raw: bigint, decimals: number): Amount {
   return { raw: raw.toString(), decimals, formatted: formatUnits(raw, decimals) };
 }
 
+/** A decimal string with its whole part grouped by thousands ("1234567.5" gives "1,234,567.5"), exactly. */
+export function grouped(decimal: string): string {
+  const [whole, fraction] = decimal.split('.');
+  return `${whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}${fraction ? `.${fraction}` : ''}`;
+}
+
 const DECIMAL = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
 
 /**

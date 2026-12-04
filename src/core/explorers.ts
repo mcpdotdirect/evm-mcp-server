@@ -215,6 +215,12 @@ async function fromBlockscout(chainId: number, address: Address, base: string): 
   };
 }
 
+/** Whether a lookup found verified source: null when it found none but an explorer did not answer. */
+export function verificationState({ contract, attempts }: LookupResult): boolean | null {
+  if (contract) return true;
+  return attempts.some(attempt => attempt.outcome === 'unavailable') ? null : false;
+}
+
 const cache = new Map<string, { result: Promise<LookupResult>; expires: number }>();
 
 /**

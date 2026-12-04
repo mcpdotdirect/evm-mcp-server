@@ -11,7 +11,8 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTransportProvider } from "../src/core/services/clients.js";
 import { connectToolsClient, resultText } from "../test/helpers.js";
-import { recordingProvider, TOOL_FIXTURE_DIR, type ToolFixture } from "../test/support/fixtures.js";
+import { setExplorerFetch } from "../src/core/explorers.js";
+import { recordingFetch, recordingProvider, TOOL_FIXTURE_DIR, type ToolFixture } from "../test/support/fixtures.js";
 
 const [name, tool, argsJson = "{}", description = ""] = process.argv.slice(2);
 if (!name || !tool) {
@@ -19,8 +20,12 @@ if (!name || !tool) {
   process.exit(2);
 }
 
+// No explorer URL may carry a key into a fixture, so Etherscan is skipped while recording.
+delete process.env.ETHERSCAN_API_KEY;
 const { provider, calls, scrub } = recordingProvider(process.env.RECORD_RPC_URL);
 setTransportProvider(provider);
+const explorer = recordingFetch();
+setExplorerFetch(explorer.fetch);
 const client = await connectToolsClient();
 const args = JSON.parse(argsJson) as Record<string, unknown>;
 const result = await client.callTool({ name: tool, arguments: args });
@@ -31,6 +36,7 @@ const fixture: ToolFixture = {
   tool,
   args,
   calls,
+  ...(explorer.fetches.length ? { fetches: explorer.fetches } : {}),
   output: {
     isError: Boolean(result.isError),
     text: resultText(result),
@@ -38,6 +44,11 @@ const fixture: ToolFixture = {
   },
 };
 const path = join(TOOL_FIXTURE_DIR, `${name}.json`);
-writeFileSync(path, `${scrub(JSON.stringify(fixture, null, 2))}\n`);
-console.error(`wrote ${path}: ${calls.length} RPC calls, isError=${fixture.output.isError}`);
+const text = scrub(JSON.stringify(fixture, null, 2));
+if (/apikey=/i.test(text)) {
+  console.error("refusing to write a fixture that contains an API key parameter");
+  process.exit(1);
+}
+writeFileSync(path, `${text}\n`);
+console.error(`wrote ${path}: ${calls.length} RPC calls, ${explorer.fetches.length} explorer fetches, isError=${fixture.output.isError}`);
 process.exit(0);

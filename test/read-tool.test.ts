@@ -47,7 +47,14 @@ function fakeRpc(contracts: Record<string, Contract>, options: { failMulticall?:
   const answer = (to: string, data: Hex): Hex => {
     const contract = contracts[to.toLowerCase()];
     if (!contract) return "0x";
-    const { functionName, args } = decodeFunctionData({ abi: contract.abi, data });
+    let decodedCall;
+    try {
+      decodedCall = decodeFunctionData({ abi: contract.abi, data });
+    } catch {
+      // A function the contract does not have reverts, as on a real node.
+      throw new Revert("0x");
+    }
+    const { functionName, args } = decodedCall;
     const value = contract.handle(functionName, args ?? []);
     return encodeFunctionResult({ abi: contract.abi, functionName, result: value } as never);
   };

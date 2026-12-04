@@ -107,6 +107,27 @@ function revertMessage(error: Error): string {
   return typeof details === "string" && details ? `The call reverted: ${onchainText(redactSecrets(details))}` : "The call reverted without a reason";
 }
 
+/**
+ * viem reports a JSON-RPC -32603 answer to eth_call as a revert, because some development nodes
+ * signal reverts that way. A -32603 that carries no revert data and does not mention a revert is
+ * the node failing (a provider's "upstream unavailable"), not the contract.
+ */
+function nodeFailureAsRevert(error: Error): boolean {
+  const seen = new Set<unknown>();
+  let internal = false;
+  for (let current: unknown = error; current instanceof Error && !seen.has(current); current = current.cause) {
+    seen.add(current);
+    const { code, data } = current as { code?: unknown; data?: unknown };
+    if (typeof data === "string" && data.length > 2) return false;
+    if (code === -32603) {
+      internal = true;
+      const { details } = current as { details?: unknown };
+      if (/revert/i.test(`${current.message} ${typeof details === "string" ? details : ""}`)) return false;
+    }
+  }
+  return internal;
+}
+
 /** JSON-RPC codes that mean the node is busy or limited, not that the request is wrong. */
 const TRANSIENT_RPC_CODES = new Set([-32000, -32002, -32005, -32603]);
 
@@ -120,7 +141,7 @@ export function toEvmError(error: unknown): EvmError {
   if (!(error instanceof Error)) return new EvmError("INTERNAL", String(error), "Report this as a bug if it repeats");
   const chain = names(error);
   const message = shortMessage(error);
-  if (chain.some(name => REVERTED.has(name))) {
+  if (chain.some(name => REVERTED.has(name)) && !nodeFailureAsRevert(error)) {
     return new EvmError("CONTRACT_REVERTED", revertMessage(error), "Check the arguments and the contract's state; the call reverts as sent");
   }
   if (chain.some(name => UNAVAILABLE.has(name))) {

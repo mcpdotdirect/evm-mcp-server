@@ -125,9 +125,8 @@ Provide structured diagnosis:
 ## Information Gathering
 
 ### 1. Address Resolution
-- If input contains '.eth', call \`resolve_ens_name\` to get address
-- Otherwise use as direct address
-- Provide both resolved address and ENS name if applicable
+- Call \`inspect\` with the address or ENS name: it resolves the name, says whether the address is a wallet, a contract or a delegated wallet, and gives its ENS name
+- Provide both the resolved address and the ENS name if there is one
 
 ### 2. Native Token Balance
 - Call \`get_balance\` to fetch native token (ETH/MATIC/etc) balance

@@ -1,11 +1,13 @@
 /**
  * Recorded JSON-RPC fixtures. A fixture is one tool call: its arguments, every RPC request it
- * made with the response, and the tool's output. Replaying serves those responses through a
- * viem custom transport, so tests exercise the real tool code with no network.
+ * made with the response, every explorer request with its answer, and the tool's output.
+ * Replaying serves those responses through a viem custom transport and the explorer fetch seam,
+ * so tests exercise the real tool code with no network.
  */
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { custom, http, RpcRequestError, type EIP1193RequestFn } from "viem";
+import type { ExplorerFetch } from "../../src/core/explorers.js";
 import type { TransportProvider } from "../../src/core/services/clients.js";
 
 /** Stands in for the endpoint URL everywhere a fixture would otherwise contain it. */
@@ -27,12 +29,20 @@ export interface RecordedCall {
   error?: RecordedError;
 }
 
+/** An explorer request and its answer. Recording runs without ETHERSCAN_API_KEY, so no URL carries a key. */
+export interface RecordedFetch {
+  url: string;
+  status: number;
+  body: string;
+}
+
 export interface ToolFixture {
   description: string;
   recordedAt: string;
   tool: string;
   args: Record<string, unknown>;
   calls: RecordedCall[];
+  fetches?: RecordedFetch[];
   output: { isError: boolean; text: string; structuredContent?: unknown };
 }
 
@@ -159,4 +169,32 @@ export function recordingProvider(urlOverride?: string): {
     }, { retryCount: 0 });
   };
   return { provider, calls, scrub };
+}
+
+/** An explorer fetch that answers from recorded requests, each at most once, and fails on any other. */
+export function replayFetch(fetches: RecordedFetch[] = []): { fetch: ExplorerFetch; unused: () => string[] } {
+  const pending = [...fetches];
+  return {
+    fetch: async (url) => {
+      const index = pending.findIndex((entry) => entry.url === url);
+      if (index < 0) throw new UnrecordedCallError(`No recorded explorer answer for ${url}`);
+      const [entry] = pending.splice(index, 1);
+      return new Response(entry.body, { status: entry.status });
+    },
+    unused: () => pending.map((entry) => entry.url),
+  };
+}
+
+/** An explorer fetch that goes to the network and records each answer. */
+export function recordingFetch(): { fetch: ExplorerFetch; fetches: RecordedFetch[] } {
+  const fetches: RecordedFetch[] = [];
+  return {
+    fetches,
+    fetch: async (url, init) => {
+      const response = await fetch(url, init);
+      const body = await response.text();
+      fetches.push({ url, status: response.status, body });
+      return new Response(body, { status: response.status });
+    },
+  };
 }
