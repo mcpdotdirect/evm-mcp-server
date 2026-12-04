@@ -1,4 +1,4 @@
-import type { Chain, PublicClient } from 'viem';
+import type { Abi, Address, Chain, PublicClient } from 'viem';
 import { getChain } from '../chains.js';
 import { toEvmError } from '../errors.js';
 import type { Meta } from '../output.js';
@@ -51,4 +51,30 @@ export async function maybe<T>(call: () => Promise<T>): Promise<T | undefined> {
     if (classified.code === 'CONTRACT_REVERTED' || classified.code === 'INVALID_INPUT') return undefined;
     throw classified;
   }
+}
+
+export interface ViewCall {
+  address: Address;
+  abi: Abi;
+  functionName: string;
+  args?: readonly unknown[];
+}
+
+/**
+ * Several view calls at the pinned block, each giving its value or undefined when it reverts or
+ * does not decode. One Multicall3 call where the chain has it at that block. Multicall3 reports
+ * only success or failure per call, so a refused batch and a batch of calls that all revert look
+ * the same; when every call fails, or the chain has no Multicall3, each call goes alone, where a
+ * node failure throws instead of reading as "no answer". All-revert batches pay for that check
+ * with one extra call each.
+ */
+export async function readEach(pinned: Pinned, calls: ViewCall[]): Promise<unknown[]> {
+  const { client, chain, blockNumber } = pinned;
+  if (!calls.length) return [];
+  const multicall3 = chain.contracts?.multicall3 as { blockCreated?: number } | undefined;
+  if (calls.length > 1 && multicall3 && (multicall3.blockCreated === undefined || blockNumber >= BigInt(multicall3.blockCreated))) {
+    const answers = (await client.multicall({ contracts: calls as never, allowFailure: true, blockNumber, batchSize: 0 })) as { status: 'success' | 'failure'; result?: unknown }[];
+    if (answers.some(answer => answer.status === 'success')) return answers.map(answer => (answer.status === 'success' ? answer.result : undefined));
+  }
+  return Promise.all(calls.map(call => maybe(() => client.readContract({ ...call, blockNumber } as never))));
 }

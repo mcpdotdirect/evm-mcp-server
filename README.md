@@ -35,10 +35,10 @@ The MCP EVM Server leverages the Model Context Protocol to provide blockchain se
 - Reading smart contracts with **automatic ABI fetching** from block explorers
 - Querying token metadata and balances
 - Chain-specific services across 60+ EVM networks (34 mainnets + 26 testnets)
-- **ENS names** both ways through `inspect`, and as addresses in the v2 tools
+- **ENS names** both ways through `inspect`, and as the owner in `balances`
 - **AI-friendly prompts** that guide agents through complex workflows
 
-All services are exposed through a consistent interface of MCP tools, resources, and prompts, making it easy for AI agents to discover and use blockchain functionality. The v2 tools that accept addresses, and `inspect`, also take ENS names. The server includes intelligent ABI fetching, eliminating the need to know contract ABIs in advance.
+All services are exposed through a consistent interface of MCP tools, resources, and prompts, making it easy for AI agents to discover and use blockchain functionality. `inspect` and `balances` also take ENS names. The server includes intelligent ABI fetching, eliminating the need to know contract ABIs in advance.
 
 ## ✨ Features
 
@@ -48,25 +48,13 @@ All services are exposed through a consistent interface of MCP tools, resources,
 - **Chain information** including blockNumber, chainId, and RPCs
 - **Block data** access by number, hash, or latest
 - **Transaction details** and receipts with decoded logs
-- **Address balances** for native tokens and all token standards
+- **Address balances** for the native token and ERC-20 tokens, with allowances, plus ERC-721 owners and ERC-1155 balances
 - **ENS resolution** for human-readable Ethereum addresses (use 'vitalik.eth' instead of '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045')
 
 ### Token services
 
-- **ERC20 Tokens**
-
-  - Get token metadata (name, symbol, decimals, supply)
-  - Check token balances and allowances
-
-- **NFTs (ERC721)**
-
-  - Get collection and token metadata
-  - Verify token ownership
-  - Retrieve token URIs and count holdings
-
-- **Multi-tokens (ERC1155)**
-  - Get token balances and metadata
-  - Access token URIs
+- **ERC-20 tokens**: name, symbol, decimals, supply, balances and allowances
+- **NFTs**: an ERC-721 token's owner and token URI, or an ERC-1155 token's URI and an owner's balance
 
 ### Smart Contract Interactions
 
@@ -76,7 +64,6 @@ All services are exposed through a consistent interface of MCP tools, resources,
 
 ### Transactions
 
-- **Wallet address** - Read from a private key or mnemonic (BIP-39) with HD path support
 - **Gas estimation** for transaction planning
 - **Transaction status** and receipt information
 - **Error handling** with descriptive messages
@@ -174,38 +161,9 @@ npm install
 
 The server uses the following environment variables. All of them are optional.
 
-#### Wallet Configuration (Optional)
+#### Wallet keys
 
-You can configure your wallet using **either** a private key or a mnemonic phrase:
-
-**Option 1: Private Key**
-
-```bash
-export EVM_PRIVATE_KEY="0x..." # Your private key in hex format (with or without 0x prefix)
-```
-
-**Option 2: Mnemonic Phrase (Recommended for HD Wallets)**
-
-```bash
-export EVM_MNEMONIC="word1 word2 word3 ... word12" # Your 12 or 24 word BIP-39 mnemonic
-export EVM_ACCOUNT_INDEX="0" # Optional: Account index for HD wallet derivation (default: 0)
-```
-
-The mnemonic option supports hierarchical deterministic (HD) wallet derivation:
-
-- Uses BIP-39 standard mnemonic phrases (12 or 24 words)
-- Supports BIP-44 derivation path: `m/44'/60'/0'/0/{accountIndex}`
-- `EVM_ACCOUNT_INDEX` allows you to derive different accounts from the same mnemonic
-- Default account index is 0 (first account)
-
-**The wallet is only read for its address**, by `get_allowance` when no owner is given. v3 does not sign or send: v2's six signing tools are removed, and a sending path with human confirmation and a mandatory spending policy is planned (see `docs/v3-design.md`).
-
-⚠️ **Key handling**:
-
-- Never commit your private key or mnemonic to version control
-- Use environment variables or a secure key management system
-- Store mnemonics securely - they provide access to all derived accounts
-- Consider using different account indices for different purposes
+No v3 tool reads a wallet, so leave `EVM_PRIVATE_KEY` and `EVM_MNEMONIC` unset. v2's six signing tools are removed, and a sending path with human confirmation and a mandatory spending policy is planned (see `docs/v3-design.md`). If either variable is set, its value, and the key derived from a mnemonic at `EVM_ACCOUNT_INDEX`, are redacted from every tool result and log line.
 
 #### Explorer API key (optional)
 
@@ -390,28 +348,15 @@ claude mcp add evm-mcp-server npx @mcpdotdirect/evm-mcp-server
 claude
 ```
 
-### Example: Getting a Token Balance with ENS
+### Example: Balances with an ENS name
 
 ```javascript
-// Example of using the MCP client to check a token balance using ENS
-const mcp = new McpClient("http://localhost:3000");
-
-const result = await mcp.invokeTool("get-token-balance", {
-  tokenAddress: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", // USDC on Ethereum
-  ownerAddress: "vitalik.eth", // ENS name instead of address
-  network: "ethereum",
+const result = await client.callTool({
+  name: "balances",
+  arguments: { chain: "ethereum", owner: "vitalik.eth", tokens: ["0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"] },
 });
-
-console.log(result);
-// {
-//   tokenAddress: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
-//   owner: "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
-//   network: "ethereum",
-//   raw: "1000000000",
-//   formatted: "1000",
-//   symbol: "USDC",
-//   decimals: 6
-// }
+// result.content[0].text: "0xd8dA...6045 at block ... on Ethereum holds ... ETH.\n\"USDC\" (0xA0b8...eB48): ..."
+// result.structuredContent: { owner, native: { symbol, balance }, tokens: [{ address, symbol, decimals, balance: { raw, decimals, formatted } }], meta }
 ```
 
 ### Example: Inspecting an address
@@ -445,7 +390,7 @@ const result = await client.callTool({
 
 ### Tools
 
-The server provides 13 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-design.md`). The v2 tools that accept addresses also take ENS names, and so does `inspect`; `read`, `source` and `token` take 0x addresses.
+The server provides 9 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-design.md`). `inspect` takes an ENS name as its target and `balances` as its owner; the other tools take 0x addresses.
 
 #### Chains
 
@@ -462,7 +407,7 @@ The server provides 13 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-
 
 Text from contracts and explorers (returned strings, revert reasons, contract names, file paths) is sanitized, and source code shows invisible characters such as bidi overrides as `[U+202E]` code points.
 
-`chains`, `inspect`, `read`, `source` and `token` answer in the 3.0 format: the text is a short summary, and `structuredContent` carries the data plus a `meta` object (chain id, block number and hash, endpoint labels). Amounts are `{raw, decimals, formatted}`, and an error carries `{code, message, next, retriable}`.
+`chains`, `inspect`, `token`, `balances`, `read` and `source` answer in the 3.0 format: the text is a short summary, and `structuredContent` carries the data plus a `meta` object (chain id, block number and hash, endpoint labels). Amounts are `{raw, decimals, formatted}`, and an error carries `{code, message, next, retriable}`.
 
 #### Addresses and tokens
 
@@ -470,6 +415,7 @@ Text from contracts and explorers (returned strings, revert reasons, contract na
 | --------- | ----------- | -------------- |
 | `inspect` | What an address is: a wallet, a contract, or a wallet delegated to code (EIP-7702). For a contract, its proxy kind and implementation (ERC-1967, beacon, ERC-1167, Diamond facets) and whether it is verified. Also ENS both ways: the address's primary name (only when it resolves back), or the address a name resolves to | `chain`, `target` (address or ENS name), `block` |
 | `token`   | An ERC-20 token's name, symbol, decimals and total supply at one block, and whether it is verified. Accepts tokens that return name and symbol as bytes32 | `chain`, `address`, `block` |
+| `balances` | An owner's native balance and up to 50 ERC-20 balances at one block, with each token's allowance for `spender`. With `contract` and `tokenId`, an ERC-721 token's owner and token URI, or an ERC-1155 token's URI and the owner's balance | `chain`, `owner` (address or ENS name), `tokens`, `spender`, `contract`, `tokenId`, `block` |
 
 #### Block & Transaction Information
 
@@ -479,51 +425,17 @@ Text from contracts and explorers (returned strings, revert reasons, contract na
 | `get_transaction_receipt` | Get transaction receipt with logs | `txHash`, `network`                     |
 | `wait_for_transaction`    | Wait for transaction confirmation | `txHash`, `confirmations`, `network`    |
 
-#### Balance & Token Information
-
-| Tool Name           | Description                    | Key Parameters                                                                                        |
-| ------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| `get_balance`       | Get native token balance       | `address` (address/ENS), `network`                                                                    |
-| `get_token_balance` | Check ERC20 token balance      | `tokenAddress` (address/ENS), `ownerAddress` (address/ENS), `network`                                 |
-| `get_allowance`     | Check token spending allowance | `tokenAddress` (address/ENS), `ownerAddress` (address/ENS), `spenderAddress` (address/ENS), `network` |
-
-#### NFT Services
-
-| Tool Name             | Description               | Key Parameters                                                                   |
-| --------------------- | ------------------------- | -------------------------------------------------------------------------------- |
-| `get_nft_info`        | Get NFT (ERC721) metadata | `tokenAddress` (address/ENS), `tokenId`, `network`                               |
-| `get_erc1155_balance` | Check ERC1155 balance     | `tokenAddress` (address/ENS), `tokenId`, `ownerAddress` (address/ENS), `network` |
-
 ### Resources
 
-The server exposes blockchain data through the following MCP resource URIs. All resource URIs that accept addresses also support ENS names, which are automatically resolved to addresses.
+The server exposes one MCP resource, for clients that let a person browse reference data:
 
-#### Blockchain Resources
-
-| Resource URI Pattern                        | Description                              |
-| ------------------------------------------- | ---------------------------------------- |
-| `evm://{network}/chain`                     | Chain information for a specific network |
-| `evm://chain`                               | Ethereum mainnet chain information       |
-| `evm://{network}/block/{blockNumber}`       | Block data by number                     |
-| `evm://{network}/block/latest`              | Latest block data                        |
-| `evm://{network}/address/{address}/balance` | Native token balance                     |
-| `evm://{network}/tx/{txHash}`               | Transaction details                      |
-| `evm://{network}/tx/{txHash}/receipt`       | Transaction receipt with logs            |
-
-#### Token Resources
-
-| Resource URI Pattern                                                   | Description                    |
-| ---------------------------------------------------------------------- | ------------------------------ |
-| `evm://{network}/token/{tokenAddress}`                                 | ERC20 token information        |
-| `evm://{network}/token/{tokenAddress}/balanceOf/{address}`             | ERC20 token balance            |
-| `evm://{network}/nft/{tokenAddress}/{tokenId}`                         | NFT (ERC721) token information |
-| `evm://{network}/nft/{tokenAddress}/{tokenId}/isOwnedBy/{address}`     | NFT ownership verification     |
-| `evm://{network}/erc1155/{tokenAddress}/{tokenId}/uri`                 | ERC1155 token URI              |
-| `evm://{network}/erc1155/{tokenAddress}/{tokenId}/balanceOf/{address}` | ERC1155 token balance          |
+| Resource URI     | Description                                       |
+| ---------------- | ------------------------------------------------- |
+| `evm://networks` | Every supported network and its configuration, as JSON |
 
 ## 🔒 Security
 
-**This server does not sign or send.** v2's tools that signed messages and sent transactions without confirmation are removed in v3. A configured `EVM_PRIVATE_KEY` or `EVM_MNEMONIC` is only read to report the wallet address.
+**This server does not sign or send.** v2's tools that signed messages and sent transactions without confirmation are removed in v3. No tool reads a configured `EVM_PRIVATE_KEY` or `EVM_MNEMONIC`.
 
 **Never expose HTTP mode publicly.** The HTTP transport has no authentication. It only binds to loopback, refuses to start if `MCP_HOST` or an `MCP_ALLOWED_HOSTS` entry is anything else, and rejects any request whose `Host` or `Origin` header is not an allowed hostname, which stops a web page in your browser from driving it through DNS rebinding. Remote serving with authentication is planned for a later release.
 
@@ -549,8 +461,8 @@ mcp-evm-server/
 │       ├── chains.ts           # Chain definitions and utilities
 │       ├── explorers.ts        # Verified source from Etherscan, Sourcify and Blockscout
 │       ├── ens.ts              # ENS both ways on Ethereum mainnet
-│       ├── tools/              # 3.0 tools: chains, inspect, read, source, token
-│       └── services/           # Blockchain services (balances, tokens, contracts, ...)
+│       ├── tools/              # 3.0 tools: chains, inspect, token, balances, read, source
+│       └── services/           # Services behind the v2 transaction tools
 ├── package.json
 ├── tsconfig.json
 └── README.md

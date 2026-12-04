@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import * as services from "../core/services/index.js";
-import { type Address, type Hash } from 'viem';
+import { type Hash } from 'viem';
 import { withRedaction } from "./redaction.js";
 import { registerCoreTool } from "./register.js";
 import { chainsTool } from "../core/tools/chains.js";
@@ -9,174 +9,24 @@ import { inspectTool } from "../core/tools/inspect.js";
 import { readTool } from "../core/tools/read.js";
 import { sourceTool } from "../core/tools/source.js";
 import { tokenTool } from "../core/tools/token.js";
+import { balancesTool } from "../core/tools/balances.js";
 
 /**
  * Registers every tool. Tools moved to the 3.0 contract live in src/core/tools and are
  * registered through registerCoreTool; the rest are v2 tools awaiting their 3.0 replacement.
  *
- * No tool signs or sends. A configured EVM_PRIVATE_KEY or EVM_MNEMONIC is only read for its
- * address, by get_allowance when no owner is given. Keys are never tool arguments. Tools that
- * accept addresses also take ENS names, resolved on Ethereum mainnet.
+ * No tool signs or sends, and keys are never tool arguments. Tools that accept addresses also take
+ * ENS names, resolved on Ethereum mainnet.
  */
 export function registerEVMTools(mcpServer: McpServer) {
   const server = withRedaction(mcpServer);
-  const { getConfiguredWallet } = services;
 
   registerCoreTool(server, chainsTool);
   registerCoreTool(server, readTool);
   registerCoreTool(server, sourceTool);
   registerCoreTool(server, inspectTool);
   registerCoreTool(server, tokenTool);
-
-  // ============================================================================
-  // BALANCE TOOLS (Read-only)
-  // ============================================================================
-
-  server.registerTool(
-    "get_balance",
-    {
-      description: "Get the native token balance (ETH, MATIC, etc.) for an address",
-      inputSchema: z.object({
-        address: z.string().describe("The wallet address or ENS name"),
-        network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      }),
-      annotations: {
-        title: "Get Native Token Balance",
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true
-      }
-    },
-    async ({ address, network = "ethereum" }) => {
-      try {
-        const balance = await services.getETHBalance(address as Address, network);
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              network,
-              address,
-              balance: { wei: balance.wei.toString(), ether: balance.ether }
-            }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error fetching balance: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
-
-  server.registerTool(
-    "get_token_balance",
-    {
-      description: "Get the ERC20 token balance for an address",
-      inputSchema: z.object({
-        address: z.string().describe("The wallet address or ENS name"),
-        tokenAddress: z.string().describe("The ERC20 token contract address"),
-        network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      }),
-      annotations: {
-        title: "Get ERC20 Token Balance",
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true
-      }
-    },
-    async ({ address, tokenAddress, network = "ethereum" }) => {
-      try {
-        const balance = await services.getERC20Balance(tokenAddress as Address, address as Address, network);
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              network,
-              tokenAddress,
-              address,
-              balance: {
-                raw: balance.raw.toString(),
-                formatted: balance.formatted,
-                symbol: balance.token.symbol,
-                decimals: balance.token.decimals
-              }
-            }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error fetching token balance: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
-
-  server.registerTool(
-    "get_allowance",
-    {
-      description: "Check the allowance granted to a spender for a token. This tells you how much of a token an address can spend on your behalf.",
-      inputSchema: z.object({
-        tokenAddress: z.string().describe("The ERC20 token contract address"),
-        spenderAddress: z.string().describe("The address allowed to spend the token (usually a contract address)"),
-        ownerAddress: z.string().optional().describe("The owner address. Defaults to the configured wallet's address, which is derived from EVM_PRIVATE_KEY or EVM_MNEMONIC; this only reads the address and works with signing disabled."),
-        network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      }),
-      annotations: {
-        title: "Get Token Allowance",
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true
-      }
-    },
-    async ({ tokenAddress, spenderAddress, ownerAddress, network = "ethereum" }) => {
-      try {
-        const owner = ownerAddress ? (ownerAddress as Address) : getConfiguredWallet().address;
-        const client = await services.getPublicClient(network);
-
-        const allowance = await client.readContract({
-          address: tokenAddress as Address,
-          abi: [
-            {
-              name: 'allowance',
-              type: 'function',
-              inputs: [
-                { name: 'owner', type: 'address' },
-                { name: 'spender', type: 'address' }
-              ],
-              outputs: [{ name: '', type: 'uint256' }],
-              stateMutability: 'view'
-            }
-          ],
-          functionName: 'allowance',
-          args: [owner, spenderAddress as Address]
-        });
-
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              network,
-              tokenAddress,
-              owner,
-              spenderAddress,
-              allowance: allowance.toString(),
-              message: allowance === 0n ? "No allowance set" : "Allowance is set"
-            }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error fetching allowance: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
+  registerCoreTool(server, balancesTool);
 
   // ============================================================================
   // TRANSACTION TOOLS (Read-only)
@@ -290,89 +140,4 @@ export function registerEVMTools(mcpServer: McpServer) {
     }
   );
 
-  // ============================================================================
-  // NFT TOOLS (Read-only)
-  // ============================================================================
-
-  server.registerTool(
-    "get_nft_info",
-    {
-      description: "Get information about an ERC721 NFT including metadata URI",
-      inputSchema: z.object({
-        contractAddress: z.string().describe("The NFT contract address"),
-        tokenId: z.string().describe("The NFT token ID"),
-        network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      }),
-      annotations: {
-        title: "Get NFT Info",
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true
-      }
-    },
-    async ({ contractAddress, tokenId, network = "ethereum" }) => {
-      try {
-        const nftInfo = await services.getERC721TokenMetadata(contractAddress as Address, BigInt(tokenId), network);
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              network,
-              contract: contractAddress,
-              tokenId,
-              ...nftInfo
-            }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error fetching NFT info: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
-
-  server.registerTool(
-    "get_erc1155_balance",
-    {
-      description: "Get ERC1155 token balance for an address",
-      inputSchema: z.object({
-        contractAddress: z.string().describe("The ERC1155 contract address"),
-        tokenId: z.string().describe("The token ID"),
-        address: z.string().describe("The owner address or ENS name"),
-        network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      }),
-      annotations: {
-        title: "Get ERC1155 Balance",
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true
-      }
-    },
-    async ({ contractAddress, tokenId, address, network = "ethereum" }) => {
-      try {
-        const balance = await services.getERC1155Balance(contractAddress as Address, address as Address, BigInt(tokenId), network);
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              network,
-              contract: contractAddress,
-              tokenId,
-              owner: address,
-              balance: balance.toString()
-            }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error fetching ERC1155 balance: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
 }

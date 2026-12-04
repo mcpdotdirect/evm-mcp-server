@@ -4,9 +4,7 @@
  * proxies do. Each case runs through the HTTP server under Bun and under the Node bundle, and the
  * Node stdio bundle gets a URL with credentials, which Node's fetch refuses while quoting it.
  */
-import { afterAll, describe, expect, spyOn, test } from "bun:test";
-import { isNFTOwner } from "../src/core/services/balance.js";
-import { setTransportProvider } from "../src/core/services/clients.js";
+import { afterAll, describe, expect, test } from "bun:test";
 import { callToolOverHttp, RUNTIMES, startHttpServer } from "./helpers.js";
 
 const USER = "rpcuser0123456789";
@@ -75,7 +73,7 @@ describe("Node's fetch quotes a URL with credentials in its error", () => {
       const messages = [
         { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "0" } } },
         { jsonrpc: "2.0", method: "notifications/initialized" },
-        { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "get_balance", arguments: { address: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", network: "base" } } },
+        { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "balances", arguments: { owner: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", chain: "base" } } },
       ];
       child.stdin.write(messages.map((message) => `${JSON.stringify(message)}\n`).join(""));
       await child.stdin.flush();
@@ -96,24 +94,4 @@ describe("Node's fetch quotes a URL with credentials in its error", () => {
       child.kill();
     }
   }, 60_000);
-});
-
-describe("core services log redacted errors", () => {
-  test("isNFTOwner logs the label, not the URL", async () => {
-    const saved = process.env.EVM_RPC_8453;
-    process.env.EVM_RPC_8453 = "http://127.0.0.1:1/v2/STDERRSECRET0123456";
-    setTransportProvider();
-    const spy = spyOn(console, "error").mockImplementation(() => {});
-    try {
-      await isNFTOwner("0x0000000000000000000000000000000000000001", "0x0000000000000000000000000000000000000002", 1n, "base");
-      const logged = spy.mock.calls.flat().map(String).join("\n");
-      expect(logged).toContain("EVM_RPC_8453#1");
-      expect(logged).not.toContain("STDERRSECRET0123456");
-    } finally {
-      spy.mockRestore();
-      if (saved === undefined) delete process.env.EVM_RPC_8453;
-      else process.env.EVM_RPC_8453 = saved;
-      setTransportProvider();
-    }
-  });
 });
