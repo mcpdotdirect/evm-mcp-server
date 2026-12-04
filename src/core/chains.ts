@@ -61,7 +61,6 @@ import {
 } from 'viem/chains';
 
 // Default configuration values
-export const DEFAULT_RPC_URL = 'https://eth.llamarpc.com';
 export const DEFAULT_CHAIN_ID = 1;
 
 // Map chain IDs to chains
@@ -283,67 +282,75 @@ export const rpcUrlMap: Record<number, string> = {
 };
 
 /**
+ * Own-property lookup, so names inherited from Object.prototype ("constructor", "__proto__")
+ * never resolve to a chain.
+ */
+function lookup<V>(map: Record<string | number, V>, key: string | number): V | undefined {
+  return Object.hasOwn(map, key) ? map[key] : undefined;
+}
+
+function assertValidChainId(chainId: number, chainIdentifier: number | string): number {
+  if (!Number.isSafeInteger(chainId) || chainId <= 0) {
+    throw new Error(`Unsupported network: ${chainIdentifier}`);
+  }
+  return chainId;
+}
+
+/**
  * Resolves a chain identifier (number or string) to a chain ID
  * @param chainIdentifier Chain ID (number) or network name (string)
  * @returns The resolved chain ID
+ * @throws Error if the network name is not recognised (unknown names never fall back to mainnet)
+ *   or the chain ID is not a positive safe integer
  */
 export function resolveChainId(chainIdentifier: number | string): number {
   if (typeof chainIdentifier === 'number') {
-    return chainIdentifier;
+    return assertValidChainId(chainIdentifier, chainIdentifier);
   }
-  
+
   // Convert to lowercase for case-insensitive matching
   const networkName = chainIdentifier.toLowerCase();
-  
-  // Check if the network name is in our map
-  const chainId = networkNameMap[networkName];
+
+  const chainId = lookup(networkNameMap, networkName);
   if (chainId !== undefined) {
     return chainId;
   }
-  
-  // Try parsing as a number
-  const parsedId = parseInt(networkName);
-  if (!isNaN(parsedId)) {
-    return parsedId;
+
+  // A numeric chain ID is passed through as-is (Etherscan v2 covers chains outside the local map)
+  if (/^\d+$/.test(networkName)) {
+    return assertValidChainId(Number(networkName), chainIdentifier);
   }
-  
-  // Default to mainnet if not found
-  return DEFAULT_CHAIN_ID;
+
+  // Never fall back to mainnet: a typo must not silently become Ethereum
+  throw new Error(`Unsupported network: ${chainIdentifier}`);
 }
 
 /**
  * Returns the chain configuration for the specified chain ID or network name
- * @param chainIdentifier Chain ID (number) or network name (string)
+ * @param chainIdentifier Chain ID (number), network name, or chain ID as a string ("10")
  * @returns The chain configuration
- * @throws Error if the network is not supported (when string is provided)
+ * @throws Error if the network is not supported
  */
 export function getChain(chainIdentifier: number | string = DEFAULT_CHAIN_ID): Chain {
-  if (typeof chainIdentifier === 'string') {
-    const networkName = chainIdentifier.toLowerCase();
-    // Try to get from direct network name mapping first
-    if (networkNameMap[networkName]) {
-      return chainMap[networkNameMap[networkName]] || mainnet;
-    }
-    
-    // If not found, throw an error
+  const chain = lookup(chainMap, resolveChainId(chainIdentifier));
+  if (!chain) {
     throw new Error(`Unsupported network: ${chainIdentifier}`);
   }
-  
-  // If it's a number, return the chain from chainMap
-  return chainMap[chainIdentifier] || mainnet;
+  return chain;
 }
 
 /**
  * Gets the appropriate RPC URL for the specified chain ID or network name
- * @param chainIdentifier Chain ID (number) or network name (string)
+ * @param chainIdentifier Chain ID (number), network name, or chain ID as a string ("10")
  * @returns The RPC URL for the specified chain
+ * @throws Error if the network is not supported
  */
 export function getRpcUrl(chainIdentifier: number | string = DEFAULT_CHAIN_ID): string {
-  const chainId = typeof chainIdentifier === 'string' 
-    ? resolveChainId(chainIdentifier) 
-    : chainIdentifier;
-    
-  return rpcUrlMap[chainId] || DEFAULT_RPC_URL;
+  const rpcUrl = lookup(rpcUrlMap, resolveChainId(chainIdentifier));
+  if (!rpcUrl) {
+    throw new Error(`Unsupported network: ${chainIdentifier}`);
+  }
+  return rpcUrl;
 }
 
 /**

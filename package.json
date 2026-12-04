@@ -16,6 +16,7 @@
   ],
   "scripts": {
     "start": "bun run src/index.ts",
+    "test": "bun test",
     "build": "bun build src/index.ts --outdir build --target node",
     "build:http": "bun build src/server/http-server.ts --outdir build --target node --outfile http-server.js",
     "dev": "bun --watch src/index.ts",

@@ -3,15 +3,44 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import startServer from "./server.js";
 import express, { Request, Response } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { buildAllowedHostnames, formatHostForUrl, hostOriginGuard, isLoopbackHost, resolveBindHost } from "./security.js";
+import { isSigningEnabled } from "../core/signing.js";
 
 // Environment variables
 const PORT = parseInt(process.env.MCP_PORT || "3001", 10);
-const HOST = process.env.MCP_HOST || "0.0.0.0";
+let HOST: string;
+let ALLOWED_HOSTNAMES: Set<string>;
+try {
+  // Canonical and unbracketed, so Bun and Node bind the same interface and "[::1]" works on both.
+  HOST = resolveBindHost(process.env.MCP_HOST);
+  ALLOWED_HOSTNAMES = buildAllowedHostnames(HOST, process.env.MCP_ALLOWED_HOSTS);
+} catch (error) {
+  console.error(`Invalid MCP_HOST or MCP_ALLOWED_HOSTS: ${error instanceof Error ? error.message : String(error)}`);
+  process.exit(1);
+}
+const HOST_URL = `${formatHostForUrl(HOST)}:${PORT}`;
 
-console.error(`Configured to listen on ${HOST}:${PORT}`);
+console.error(`Configured to listen on ${HOST_URL}`);
+
+if (!isLoopbackHost(HOST)) {
+  console.error([
+    "",
+    "!".repeat(78),
+    `WARNING: MCP_HOST=${HOST} exposes this server beyond localhost.`,
+    "The HTTP transport has NO authentication. Anyone who can reach this port can call every tool.",
+    isSigningEnabled()
+      ? "Signing is ENABLED, so they can sign messages and move funds from the configured wallet."
+      : "Signing is disabled. If you enable it, they can also sign messages and move funds from the configured wallet.",
+    "Never expose HTTP mode on a public or shared network. Put it behind an authenticating proxy instead.",
+    `Accepted Host/Origin hostnames: ${Array.from(ALLOWED_HOSTNAMES).join(", ")} (extend with MCP_ALLOWED_HOSTS)`,
+    "!".repeat(78),
+    ""
+  ].join("\n"));
+}
 
 // Setup Express
 const app = express();
+app.use(hostOriginGuard(ALLOWED_HOSTNAMES)); // Reject DNS-rebinding and cross-site requests
 app.use(express.json({ limit: '10mb' })); // Prevent DoS attacks with huge payloads
 
 // Track active transports by session ID with cleanup
@@ -157,8 +186,7 @@ app.get("/health", (_req: Request, res: Response) => {
   res.status(200).json({
     status: "ok",
     server: server ? "initialized" : "initializing",
-    activeSessions: transports.size,
-    sessionIds: Array.from(transports.keys())
+    activeSessions: transports.size
   });
 });
 
@@ -206,9 +234,9 @@ process.on('SIGTERM', async () => {
 
 // Start the HTTP server
 const httpServer = app.listen(PORT, HOST, () => {
-  console.error(`EVM MCP Server running at http://${HOST}:${PORT}`);
-  console.error(`MCP endpoint: http://${HOST}:${PORT}/mcp`);
-  console.error(`Health check: http://${HOST}:${PORT}/health`);
+  console.error(`EVM MCP Server running at http://${HOST_URL}`);
+  console.error(`MCP endpoint: http://${HOST_URL}/mcp`);
+  console.error(`Health check: http://${HOST_URL}/health`);
   console.error(`Protocol: MCP 2025-06-18 (Streamable HTTP)`);
 }).on('error', (err: Error) => {
   console.error(`Server error: ${err}`);

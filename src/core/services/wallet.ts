@@ -1,5 +1,6 @@
 import { type Address, type Hex } from 'viem';
 import { privateKeyToAccount, mnemonicToAccount, type HDAccount, type PrivateKeyAccount } from 'viem/accounts';
+import { assertSigningEnabled } from '../signing.js';
 
 /**
  * Get the configured account from environment (private key or mnemonic)
@@ -8,6 +9,11 @@ import { privateKeyToAccount, mnemonicToAccount, type HDAccount, type PrivateKey
  * - EVM_PRIVATE_KEY: Hex private key (with or without 0x prefix)
  * - EVM_MNEMONIC: BIP-39 mnemonic phrase (12 or 24 words)
  * - EVM_ACCOUNT_INDEX: Optional account index for HD wallet derivation (default: 0)
+ */
+/*
+ * Deriving the account to read its address works with signing disabled (get_wallet_address,
+ * and get_allowance when no owner is given). Handing out the private key or signing with it
+ * requires EVM_MCP_ENABLE_SIGNING=1.
  */
 export const getConfiguredAccount = (): HDAccount | PrivateKeyAccount => {
     const privateKey = process.env.EVM_PRIVATE_KEY;
@@ -47,6 +53,7 @@ export const getConfiguredAccount = (): HDAccount | PrivateKeyAccount => {
  * For PrivateKeyAccount: returns the original private key
  */
 export const getConfiguredPrivateKey = (): Hex => {
+    assertSigningEnabled();
     const account = getConfiguredAccount();
 
     // Check if this is an HDAccount (has getHdKey method)
@@ -94,6 +101,7 @@ export const getConfiguredWallet = (): { address: Address } => {
  * @returns The signature as a hex string
  */
 export const signMessage = async (message: string): Promise<string> => {
+    assertSigningEnabled();
     const account = getConfiguredAccount();
 
     // Use the account's signMessage method directly
@@ -124,6 +132,7 @@ export const signTypedData = async (
     primaryType: string,
     message: Record<string, any>
 ): Promise<string> => {
+    assertSigningEnabled();
     const account = getConfiguredAccount();
 
     // Use the account's signTypedData method
