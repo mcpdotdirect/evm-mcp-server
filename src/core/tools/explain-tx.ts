@@ -3,6 +3,8 @@ import {
   decodeErrorResult, decodeEventLog, decodeFunctionData, erc20Abi, getAddress, parseAbi, toFunctionSelector,
   type Abi, type AbiFunction, type Address, type Hex, type Log, type Transaction, type TransactionReceipt,
 } from 'viem';
+import { formatAbiItem } from 'viem/utils';
+import { positionalErrors, unnamed } from '../abi.js';
 import { getChain } from '../chains.js';
 import { findVerifiedContract, type SourceProvider } from '../explorers.js';
 import { getPublicClient } from '../services/clients.js';
@@ -165,9 +167,10 @@ async function calledFunction(chainId: number, to: Address, data: Hex, cut: Cut)
     try {
       const item = contract.abi.find((entry): entry is AbiFunction => entry.type === 'function' && toFunctionSelector(entry) === selector);
       if (!item) continue;
-      const { args = [] } = decodeFunctionData({ abi: [item], data });
-      const signature = `${item.name}(${item.inputs.map(param => param.type).join(',')})`;
-      const named = item.inputs.every(param => param.name);
+      // Decoded by position: viem would drop an argument or tuple component named __proto__.
+      const { args = [] } = decodeFunctionData({ abi: [{ ...item, inputs: unnamed(item.inputs) }], data });
+      const signature = formatAbiItem(item);
+      const named = item.inputs.every(param => param.name && !(onchainText(param.name) in Object.prototype));
       const values = item.inputs.map((param, index) => jsonValue(param, args[index], cut));
       return {
         function: onchainText(signature),
@@ -211,7 +214,7 @@ async function revertReason(pinned: Pinned, tx: Transaction, abi?: Abi): Promise
     const data = revertData(error);
     if (data) {
       try {
-        const { errorName, args = [] } = decodeErrorResult({ abi: abi ?? [], data });
+        const { errorName, args = [] } = decodeErrorResult({ abi: positionalErrors(abi ?? []), data });
         return `It reverted with ${errorName === 'Error' ? `"${onchainText(args[0])}"` : errorCall(errorName, args)}`;
       } catch {
         return `It reverted with an unknown error ${onchainText(data.slice(0, 10))}`;
