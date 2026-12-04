@@ -1,5 +1,4 @@
 import { 
-  parseUnits,
   formatUnits,
   type Address, 
   type Hash, 
@@ -12,23 +11,38 @@ import { getPublicClient, getWalletClient } from './clients.js';
 import { getChain } from '../chains.js';
 import { resolveAddress } from './ens.js';
 
+/** uint256 max is 2^256 - 1, which has 78 decimal digits. */
+const UINT256_MAX_DIGITS = 78;
+
 /**
  * Parse a non-negative decimal amount into base units without rounding.
  * viem's parseUnits reads "", "-" and "." as zero and rounds digits beyond the
  * token's decimals, so a malformed amount would otherwise send a different value.
+ * Runs in linear time, so a very long amount string cannot stall the server.
  */
 export function parseExactAmount(amount: string, decimals: number): bigint {
-  if (!/^\d+(\.\d+)?$/.test(amount)) {
+  if (typeof amount !== 'string' || !/^\d+(\.\d+)?$/.test(amount)) {
     throw new Error('Amount must be a non-negative decimal string');
   }
   if (!Number.isInteger(decimals) || decimals < 0 || decimals > 255) {
     throw new Error('Invalid token decimals');
   }
-  const fraction = (amount.split('.')[1] ?? '').replace(/0+$/, '');
+  const dot = amount.indexOf('.');
+  const whole = dot === -1 ? amount : amount.slice(0, dot);
+  const rawFraction = dot === -1 ? '' : amount.slice(dot + 1);
+  let fractionEnd = rawFraction.length;
+  while (fractionEnd > 0 && rawFraction[fractionEnd - 1] === '0') fractionEnd--;
+  const fraction = rawFraction.slice(0, fractionEnd);
   if (fraction.length > decimals) {
     throw new Error(`Amount exceeds ${decimals} decimal places; rounding is not allowed`);
   }
-  const raw = parseUnits(amount, decimals);
+  const digits = whole + fraction.padEnd(decimals, '0');
+  let first = 0;
+  while (first < digits.length - 1 && digits[first] === '0') first++;
+  if (digits.length - first > UINT256_MAX_DIGITS) {
+    throw new Error('Amount exceeds uint256');
+  }
+  const raw = BigInt(digits.slice(first));
   if (raw >= 2n ** 256n) {
     throw new Error('Amount exceeds uint256');
   }
@@ -434,7 +448,7 @@ export async function transferERC1155(
   const fromAddress = walletClient.account!.address;
   
   // Parse amount to bigint
-  const amountBigInt = BigInt(amount);
+  const amountBigInt = parseExactAmount(amount, 0);
   
   // Send the transaction
   const hash = await walletClient.writeContract({

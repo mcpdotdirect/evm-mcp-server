@@ -667,6 +667,7 @@ export function registerEVMTools(server: McpServer) {
     },
     async ({ contractAddress, functionName, args = [], abiJson, network = "ethereum" }) => {
       try {
+        contractAddress = services.parseContractAddress(contractAddress);
         const client = await services.getPublicClient(network);
 
         let abi: any[] | undefined;
@@ -774,6 +775,7 @@ export function registerEVMTools(server: McpServer) {
     async ({ contractAddress, functionName, args = [], value, abiJson, network = "ethereum" }) => {
       if (!isSigningEnabled()) return signingDisabledResult("write_contract");
       try {
+        contractAddress = services.parseContractAddress(contractAddress);
         const privateKey = getConfiguredPrivateKey();
         const senderAddress = getWalletAddressFromKey();
         const client = await services.getPublicClient(network);
@@ -832,7 +834,7 @@ export function registerEVMTools(server: McpServer) {
         };
 
         // Add value if provided (for payable functions)
-        if (value) {
+        if (value !== undefined) {
           writeParams.value = services.parseExactAmount(value, 18);
         }
 
@@ -890,7 +892,16 @@ export function registerEVMTools(server: McpServer) {
       try {
         // Build contracts array with ABIs
         const contractsWithAbis = await Promise.all(
-          calls.map(async (call) => {
+          calls.map(async (rawCall) => {
+            let contractAddress: Address;
+            try {
+              contractAddress = services.parseContractAddress(rawCall.contractAddress);
+            } catch (error) {
+              // With allowFailure, a malformed address fails only its own call, as viem would.
+              if (!allowFailure) throw error;
+              return { invalid: error instanceof Error ? error.message : String(error) };
+            }
+            const call = { ...rawCall, contractAddress };
             let abi: any[];
             let functionAbi: any;
 
@@ -934,16 +945,29 @@ export function registerEVMTools(server: McpServer) {
             }
 
             return {
-              address: call.contractAddress as Address,
-              abi: [functionAbi],
-              functionName: call.functionName,
-              args: call.args || []
+              contract: {
+                address: call.contractAddress,
+                abi: [functionAbi],
+                functionName: call.functionName,
+                args: call.args || []
+              }
             };
           })
         );
 
-        // Execute multicall
-        const results = await services.multicall(contractsWithAbis, allowFailure, network);
+        // Execute multicall on the valid calls, then put the rejected ones back in input order
+        const validContracts = contractsWithAbis.flatMap((entry) => (entry.contract ? [entry.contract] : []));
+        let validResults: any[] = [];
+        if (validContracts.length > 0 || calls.length === 0) {
+          validResults = await services.multicall(validContracts, allowFailure, network);
+        } else {
+          // Every address was rejected; still resolve the network so a misspelled one errors
+          services.getPublicClient(network);
+        }
+        let nextValid = 0;
+        const results = contractsWithAbis.map((entry) =>
+          entry.contract ? validResults[nextValid++] : { status: 'failure', error: new Error(entry.invalid) }
+        );
 
         // Format results
         const formattedResults = results.map((result: any, index: number) => {

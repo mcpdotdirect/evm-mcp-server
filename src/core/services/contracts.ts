@@ -6,6 +6,7 @@ import {
   type GetLogsParameters,
   type Log
 } from 'viem';
+import { parseContractAddress } from './address.js';
 import { getPublicClient, getWalletClient } from './clients.js';
 import { resolveAddress } from './ens.js';
 
@@ -25,8 +26,20 @@ export async function writeContract(
   params: Record<string, any>, 
   network = 'ethereum'
 ): Promise<Hash> {
+  // Validate one copy and send that copy, so what is checked is what is signed.
+  const request = { ...params };
+  // An empty or malformed address would otherwise go out as a contract creation,
+  // and viem lets a `to` in the request override `address`.
+  if ('to' in request) {
+    throw new Error('writeContract takes the destination as `address`, not `to`');
+  }
+  request.address = parseContractAddress(request.address);
+  const { value } = request;
+  if (value !== undefined && (typeof value !== 'bigint' || value < 0n || value >= 2n ** 256n)) {
+    throw new Error('writeContract value must be a bigint in wei');
+  }
   const client = getWalletClient(privateKey, network);
-  return await client.writeContract(params as any);
+  return await client.writeContract(request as any);
 }
 
 /**
