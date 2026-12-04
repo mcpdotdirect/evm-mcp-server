@@ -56,8 +56,22 @@ export function viewFunctions(abi: Abi): string[] {
 // differently from how it compiles, so each is shown as its code point.
 const HIDDEN = /[\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/gu;
 
+const codePoint = (char: string) => `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`;
+
 export function visibleSource(content: string): string {
-  return content.replace(/\r\n?/g, '\n').replace(HIDDEN, char => `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`);
+  return content.replace(/\r\n?/g, '\n').replace(HIDDEN, codePoint);
+}
+
+// Characters that look like a space or like nothing in a signed string: spaces other than U+0020,
+// Hangul and Braille fillers, and variation selectors.
+const BLANK = /[\p{Zs}\u115F\u1160\u2800\u3164\uFFA0\uFE00-\uFE0F\r]/gu;
+
+/**
+ * Text exactly as encoded, for a string a person signs: every hidden character, carriage return
+ * and blank-looking character other than a plain space is shown as its code point.
+ */
+export function visibleText(content: string): string {
+  return content.replace(HIDDEN, codePoint).replace(BLANK, char => (char === ' ' ? char : codePoint(char)));
 }
 
 /** A fence one backtick longer than any backtick run in the text, so the text cannot close it. */

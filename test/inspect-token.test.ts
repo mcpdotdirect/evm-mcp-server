@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { pad, parseAbi, stringToHex, type Hex } from "viem";
 import { setExplorerFetch } from "../src/core/explorers.js";
 import { setTransportProvider } from "../src/core/services/clients.js";
-import { primaryName, resolveName, type EnsClient } from "../src/core/ens.js";
+import { partyText, primaryName, resolveName, resolveParty, type EnsClient } from "../src/core/ens.js";
 import { inspectTool } from "../src/core/tools/inspect.js";
 import { tokenTool } from "../src/core/tools/token.js";
 import { fakeChain } from "./support/fake-chain.js";
@@ -110,6 +110,31 @@ describe("ENS", () => {
 
   test("a name with no address is NOT_FOUND", async () => {
     await expect(resolveName("nobody.eth", undefined, stub({}, {}))).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
+  test("a party for funds off mainnet resolves through the name's record for that chain", async () => {
+    const asked: unknown[] = [];
+    const client: EnsClient = {
+      getEnsName: (async () => null) as EnsClient["getEnsName"],
+      getEnsAddress: (async ({ coinType }: { coinType?: bigint }) => { asked.push(coinType); return coinType === undefined ? TARGET : null; }) as EnsClient["getEnsAddress"],
+    };
+    const party = await resolveParty({ name: "alice.eth" }, 1, 100n, { forChain: true, client });
+    expect(partyText(party, 1)).toBe(`"alice.eth" (${TARGET})`);
+    await expect(resolveParty({ name: "alice.eth" }, 8453, 100n, { forChain: true, client }))
+      .rejects.toMatchObject({ code: "NOT_FOUND", detail: '"alice.eth" has no address on ENS for this chain' });
+    expect(asked).toEqual([undefined, 0x80000000n | 8453n]);
+    const onBase = await resolveParty({ name: "alice.eth" }, 8453, 100n, { forChain: true, client: stub({}, { "alice.eth": IMPL }) });
+    expect(partyText(onBase, 8453)).toBe(`"alice.eth" (${IMPL}, the name's ENS record for this chain)`);
+  });
+
+  test("a chain record that is not an address, or a chain ENS has no record type for, is refused", async () => {
+    const raw = (value: string): EnsClient => ({ getEnsName: (async () => null) as EnsClient["getEnsName"], getEnsAddress: (async () => value) as EnsClient["getEnsAddress"] });
+    await expect(resolveParty({ name: "alice.eth" }, 8453, 100n, { forChain: true, client: raw(`0x${"11".repeat(32)}`) }))
+      .rejects.toMatchObject({ code: "NOT_FOUND", detail: '"alice.eth" has an ENS record for this chain that is not an address' });
+    const lower = await resolveParty({ name: "alice.eth" }, 8453, 100n, { forChain: true, client: raw("0x52908400098527886e0f7030069857d2e4169ee7") });
+    expect(lower.address).toBe("0x52908400098527886E0F7030069857D2E4169EE7");
+    await expect(resolveParty({ name: "alice.eth" }, 2 ** 31, 100n, { forChain: true, client: raw(TARGET) }))
+      .rejects.toMatchObject({ code: "INVALID_INPUT", detail: `ENS has no record type for chain ${2 ** 31}` });
   });
 });
 

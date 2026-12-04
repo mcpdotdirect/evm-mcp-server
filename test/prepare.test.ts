@@ -3,7 +3,7 @@
  * whether it would revert, and input refused before any call.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { decodeFunctionData, encodeErrorResult, erc20Abi, maxUint256, parseAbi, type Hex } from "viem";
+import { decodeFunctionData, encodeErrorResult, encodeFunctionData, encodePacked, erc20Abi, maxUint256, parseAbi, type Hex } from "viem";
 import { setTransportProvider } from "../src/core/services/clients.js";
 import { prepareTool } from "../src/core/tools/prepare.js";
 import { fakeChain, Revert } from "./support/fake-chain.js";
@@ -94,6 +94,61 @@ describe("prepare", () => {
     expect(result.summary).toStartWith(`This call approves ${SPENDER} for every token of this contract the sender holds`);
     const revoke = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "setApprovalForAll(address,bool)", args: [SPENDER, false] });
     expect(revoke.summary).toStartWith("Prepared for");
+  });
+
+  test("Permit2 and NFT calls are flagged first", async () => {
+    fakeChain({ code: { [VAULT]: "0x60" }, calls: { [VAULT]: { abi: parseAbi(["function approve(address,address,uint160,uint48)"]), handle: () => [] } } });
+    const cases: Array<[string, unknown[], string]> = [
+      ["approve(address,address,uint160,uint48)", [TOKEN, SPENDER, "1", "0"], `This call sets a Permit2 allowance letting ${SPENDER} move the sender's ${TOKEN}.`],
+      ["transferFrom(address,address,uint160,address)", [FROM, TO, "1", TOKEN], `This call moves ${TOKEN} from ${FROM} to ${TO} through Permit2.`],
+      ["safeTransferFrom(address,address,uint256)", [FROM, TO, "7"], `This call moves NFT 7 from ${FROM} to ${TO}.`],
+      ["safeTransferFrom(address,address,uint256,bytes)", [FROM, TO, "7", "0x"], `This call moves NFT 7 from ${FROM} to ${TO}.`],
+      ["safeTransferFrom(address,address,uint256,uint256,bytes)", [FROM, TO, "7", "2", "0x"], `This call moves token 7 from ${FROM} to ${TO}.`],
+      ["safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)", [FROM, TO, ["7"], ["2"], "0x"], `This call moves a batch of tokens from ${FROM} to ${TO}.`],
+    ];
+    for (const [fn, args, warning] of cases) {
+      expect((await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: fn, args })).summary).toStartWith(warning);
+    }
+  });
+
+  test("a token call carried inside a bytes argument is flagged first", async () => {
+    const routerAbi = parseAbi(["function multicall(bytes[] data)", "function exec((address to, bytes data) call)", "function execAll((address to, bytes data)[] calls)"]);
+    fakeChain({ code: { [VAULT]: "0x60" }, calls: { [VAULT]: { abi: routerAbi, handle: () => [] } } });
+    const approve = encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [SPENDER, maxUint256] });
+    const batched = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "multicall(bytes[] data)", args: [["0x1234", approve]] });
+    expect(batched.summary).toStartWith("This call carries approve(address,uint256) inside its arguments");
+    const nested = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "exec((address to, bytes data) call)", args: [[TOKEN, approve]] });
+    expect(nested.summary).toStartWith("This call carries approve(address,uint256) inside its arguments");
+    const listed = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "execAll((address to, bytes data)[] calls)", args: [[[TOKEN, "0x"], [TOKEN, approve]]] });
+    expect(listed.summary).toStartWith("This call carries approve(address,uint256) inside its arguments");
+    // A wrapper inside a wrapper, and a packed MultiSend entry where the selector is not at the start.
+    const wrapped = encodeFunctionData({ abi: routerAbi, functionName: "multicall", args: [[approve]] });
+    const twice = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "multicall(bytes[] data)", args: [[wrapped]] });
+    expect(twice.summary).toStartWith("This call carries approve(address,uint256) inside its arguments");
+    const packed = encodePacked(["uint8", "address", "uint256", "uint256", "bytes"], [0, TOKEN, 0n, BigInt((approve.length - 2) / 2), approve]);
+    const multiSend = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "multicall(bytes[] data)", args: [[packed]] });
+    expect(multiSend.summary).toStartWith("This call carries approve(address,uint256) inside its arguments");
+    const harmless = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "multicall(bytes[] data)", args: [["0x12345678"]] });
+    expect(harmless.summary).toStartWith("Prepared for");
+  });
+
+  test("a string argument shows its hidden characters, and a long one is cut with a warning", async () => {
+    fakeChain({ code: { [VAULT]: "0x60" }, calls: { [VAULT]: { abi: parseAbi(["function note(string text)"]), handle: () => [] } } });
+    const hidden = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "note(string text)", args: [`pay\u202Eme\r\nnow to\u00A0x\u3164`] });
+    expect(hidden.summary).toContain('text = "pay[U+202E]me[U+000D]\\nnow to[U+00A0]x[U+3164]"');
+    expect(hidden.summary).toStartWith("Prepared for");
+    const long = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "note(string text)", args: ["a".repeat(600) + "hidden tail"] });
+    expect(long.summary).toStartWith("Some arguments are too long to show in full here; compare the calldata in the result before signing.");
+    expect(long.summary).not.toContain("hidden tail");
+    expect(long.summary).toContain(`text = "${"a".repeat(512)} [truncated]"`);
+    expect(long.truncated).toBe(true);
+  });
+
+  test("a long bytes argument is cut with a warning", async () => {
+    fakeChain({ code: { [VAULT]: "0x60" }, calls: { [VAULT]: { abi: parseAbi(["function store(bytes blob)"]), handle: () => [] } } });
+    const result = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "store(bytes blob)", args: [`0x${"ab".repeat(5000)}`] });
+    expect(result.summary).toStartWith("Some arguments are too long to show in full here");
+    expect(result.truncated).toBe(true);
   });
 
   test("a call needs contract code at the address, and a value needs a payable function", async () => {

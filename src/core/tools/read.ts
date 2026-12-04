@@ -246,20 +246,24 @@ export interface Cut {
   truncated: boolean;
 }
 
-/** A decoded value as JSON: integers as decimal strings, onchain strings sanitized, long arrays and bytes cut. */
-export function jsonValue(param: AbiParameter, value: unknown, cut: Cut = { truncated: false }): unknown {
+/** How a decoded string is shown: sanitized as onchain text by default. */
+export type TextView = (value: unknown, cut: Cut) => string;
+const asOnchainText: TextView = value => onchainText(value);
+
+/** A decoded value as JSON: integers as decimal strings, strings through `text`, long arrays and bytes cut. */
+export function jsonValue(param: AbiParameter, value: unknown, cut: Cut = { truncated: false }, text: TextView = asOnchainText): unknown {
   const array = /^(.*)\[\d*\]$/.exec(param.type);
   if (array && Array.isArray(value)) {
     if (value.length > MAX_OUTPUT_ITEMS) cut.truncated = true;
-    return value.slice(0, MAX_OUTPUT_ITEMS).map(entry => jsonValue({ ...param, type: array[1] }, entry, cut));
+    return value.slice(0, MAX_OUTPUT_ITEMS).map(entry => jsonValue({ ...param, type: array[1] }, entry, cut, text));
   }
   if (param.type === 'tuple') {
     const components = (param as { components?: readonly AbiParameter[] }).components ?? [];
-    return fields(components, Array.isArray(value) ? value : components.map(component => (value as Record<string, unknown>)?.[component.name ?? '']), cut);
+    return fields(components, Array.isArray(value) ? value : components.map(component => (value as Record<string, unknown>)?.[component.name ?? '']), cut, text);
   }
   // viem decodes integers up to 48 bits as numbers; every integer goes out as a string.
   if (typeof value === 'bigint' || (typeof value === 'number' && /^u?int\d*$/.test(param.type))) return value.toString();
-  if (param.type === 'string') return onchainText(value);
+  if (param.type === 'string') return text(value, cut);
   if (param.type === 'bytes' && typeof value === 'string' && value.length > 2 + 2 * MAX_OUTPUT_BYTES) {
     cut.truncated = true;
     return value.slice(0, 2 + 2 * MAX_OUTPUT_BYTES);
@@ -268,8 +272,8 @@ export function jsonValue(param: AbiParameter, value: unknown, cut: Cut = { trun
 }
 
 /** Several values as an object when every one is named, or else an array. */
-function fields(params: readonly AbiParameter[], values: readonly unknown[], cut: Cut): unknown {
-  const converted = params.map((param, index) => jsonValue(param, values[index], cut));
+function fields(params: readonly AbiParameter[], values: readonly unknown[], cut: Cut, text: TextView = asOnchainText): unknown {
+  const converted = params.map((param, index) => jsonValue(param, values[index], cut, text));
   if (params.length > 0 && params.every(param => param.name)) return Object.fromEntries(params.map((param, index) => [onchainText(param.name), converted[index]]));
   return converted;
 }

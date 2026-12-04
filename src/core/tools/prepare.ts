@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import {
   decodeFunctionData, encodeFunctionData, erc20Abi, maxUint256, toFunctionSelector, zeroAddress,
-  type Abi, type AbiFunction, type Address, type Hex,
+  type Abi, type AbiFunction, type AbiParameter, type Address, type Hex,
 } from 'viem';
 import { formatAbiItem } from 'viem/utils';
 import { checkedAddress } from '../address.js';
@@ -10,8 +10,8 @@ import { decodedRevert, EvmError, toEvmError } from '../errors.js';
 import { amount, grouped, onchainText, parseAmount, tokenLabel, type ToolResult } from '../output.js';
 import { defineTool, READ_ONLY } from '../tool.js';
 import { pinBlock, readEach, type Pinned } from './pinned.js';
-import { coerce, jsonValue, parseFunction } from './read.js';
-import { contractAddress } from './source.js';
+import { coerce, jsonValue, parseFunction, type Cut, type TextView } from './read.js';
+import { contractAddress, visibleText } from './source.js';
 
 const input = z.object({
   chain: z.string().describe("Chain id or name, such as 'base' or '8453'."),
@@ -46,23 +46,82 @@ interface Plan {
   /** The ABI to decode a revert with. */
   abi: Abi;
   details: Record<string, unknown>;
+  /** Whether an argument was cut in the summary and details; the calldata is always whole. */
+  truncated?: boolean;
 }
 
 /**
  * Functions that move or approve tokens, which `call` refuses or flags. Transfers and ERC-20
  * approvals have their own kinds, which name the token and amount in the summary.
  */
-const OWN_KIND: Record<string, Input['kind']> = {
-  [toFunctionSelector('transfer(address,uint256)')]: 'transfer',
-  [toFunctionSelector('approve(address,uint256)')]: 'approve',
+const OWN_KIND_SIGNATURES: Record<string, Input['kind']> = {
+  'transfer(address,uint256)': 'transfer',
+  'approve(address,uint256)': 'approve',
 };
-const FLAGGED: Record<string, (args: readonly unknown[]) => string | undefined> = {
-  [toFunctionSelector('setApprovalForAll(address,bool)')]: ([operator, approved]) => (approved
+const FLAGGED_SIGNATURES: Record<string, (args: readonly unknown[]) => string | undefined> = {
+  'setApprovalForAll(address,bool)': ([operator, approved]) => (approved
     ? `This call approves ${operator} for every token of this contract the sender holds, now and later, until it is revoked.` : undefined),
-  [toFunctionSelector('increaseAllowance(address,uint256)')]: ([spender, added]) => (
+  'increaseAllowance(address,uint256)': ([spender, added]) => (
     `This call raises the allowance of ${spender}${(added as bigint) >= UNLIMITED ? ' by an unlimited amount' : ''}, letting it move more of the sender's tokens.`),
-  [toFunctionSelector('transferFrom(address,address,uint256)')]: ([from, to]) => `This call moves tokens from ${from} to ${to}.`,
-  [toFunctionSelector('permit(address,address,uint256,uint256,uint8,bytes32,bytes32)')]: ([, spender]) => `This call submits a signed permit that lets ${spender} spend the owner's tokens.`,
+  'transferFrom(address,address,uint256)': ([from, to]) => `This call moves tokens from ${from} to ${to}.`,
+  'permit(address,address,uint256,uint256,uint8,bytes32,bytes32)': ([, spender]) => `This call submits a signed permit that lets ${spender} spend the owner's tokens.`,
+  'permit(address,address,uint256,uint256,bool,uint8,bytes32,bytes32)': ([, spender, , , allowed]) => (allowed
+    ? `This call submits a signed permit that lets ${spender} spend all of the holder's tokens.` : undefined),
+  // Permit2: allowances it holds, signed permits for them, and transfers it makes against them.
+  'approve(address,address,uint160,uint48)': ([token, spender]) => `This call sets a Permit2 allowance letting ${spender} move the sender's ${token}.`,
+  'permit(address,((address,uint160,uint48,uint48),address,uint256),bytes)': () => "This call submits a signed Permit2 allowance, letting a spender move the owner's tokens.",
+  'permit(address,((address,uint160,uint48,uint48)[],address,uint256),bytes)': () => "This call submits a signed Permit2 allowance, letting a spender move several of the owner's tokens.",
+  'transferFrom(address,address,uint160,address)': ([from, to, , token]) => `This call moves ${token} from ${from} to ${to} through Permit2.`,
+  'transferFrom((address,address,uint160,address)[])': () => 'This call moves a batch of tokens through Permit2.',
+  // NFTs: ERC-721 and ERC-1155 transfers.
+  'safeTransferFrom(address,address,uint256)': ([from, to, id]) => `This call moves NFT ${id} from ${from} to ${to}.`,
+  'safeTransferFrom(address,address,uint256,bytes)': ([from, to, id]) => `This call moves NFT ${id} from ${from} to ${to}.`,
+  'safeTransferFrom(address,address,uint256,uint256,bytes)': ([from, to, id]) => `This call moves token ${id} from ${from} to ${to}.`,
+  'safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)': ([from, to]) => `This call moves a batch of tokens from ${from} to ${to}.`,
+};
+const bySelector = <T>(table: Record<string, T>): Record<string, T> =>
+  Object.fromEntries(Object.entries(table).map(([signature, entry]) => [toFunctionSelector(signature), entry]));
+const OWN_KIND = bySelector(OWN_KIND_SIGNATURES);
+const FLAGGED = bySelector(FLAGGED_SIGNATURES);
+/** Every function above by selector, to name one found inside a call's bytes arguments. */
+const MOVES_TOKENS = bySelector(Object.fromEntries([...Object.keys(OWN_KIND_SIGNATURES), ...Object.keys(FLAGGED_SIGNATURES)].map(signature => [signature, signature])));
+
+/**
+ * Functions above whose selector appears anywhere in a `bytes` argument, at any depth and any byte
+ * offset: a multicall's entries, a Safe's execTransaction, a packed MultiSend, a wrapper inside a
+ * wrapper. A selector matching by chance is about one in four billion per position.
+ */
+function innerCalls(params: readonly AbiParameter[], values: readonly unknown[]): string[] {
+  const found = new Set<string>();
+  const scan = (hex: string): void => {
+    for (const [selector, signature] of Object.entries(MOVES_TOKENS)) {
+      const needle = selector.slice(2);
+      for (let at = hex.indexOf(needle); at !== -1; at = hex.indexOf(needle, at + 1)) {
+        if (at % 2 === 0) { found.add(signature); break; }
+      }
+    }
+  };
+  const visit = (param: AbiParameter, value: unknown): void => {
+    const array = /^(.*)\[\d*\]$/.exec(param.type);
+    if (array && Array.isArray(value)) value.forEach(entry => visit({ ...param, type: array[1] }, entry));
+    else if (param.type === 'tuple') {
+      const components = (param as { components?: readonly AbiParameter[] }).components ?? [];
+      components.forEach((component, index) => visit(component, Array.isArray(value) ? value[index] : (value as Record<string, unknown>)?.[component.name ?? '']));
+    } else if (param.type === 'bytes' && typeof value === 'string') scan(value.slice(2).toLowerCase());
+  };
+  params.forEach((param, index) => visit(param, values[index]));
+  return [...found];
+}
+
+/** Longest string argument shown in full; a longer one is cut and the summary says so. */
+const MAX_SHOWN_STRING = 512;
+
+/** A signed string as the signer should see it: invisible, bidi and blank-looking characters as [U+XXXX]; the summary's JSON escapes quotes and newlines. */
+const signedText: TextView = (value, cut) => {
+  const text = String(value);
+  if (text.length <= MAX_SHOWN_STRING) return visibleText(text);
+  cut.truncated = true;
+  return `${visibleText(text.slice(0, MAX_SHOWN_STRING))} [truncated]`;
 };
 
 function need<T>(value: T | undefined, name: string, kind: string): T {
@@ -194,20 +253,28 @@ async function callPlan(pinned: Pinned, request: Input): Promise<Plan> {
     throw new EvmError('INVALID_INPUT', `${to} has no contract code on ${chain.name} ${pinned.at}`, 'Check the address and the chain; a call there would do nothing, and any value would be lost');
   }
   const value = request.value === undefined ? 0n : parseAmount(request.value, chain.nativeCurrency.decimals);
-  // The arguments as the calldata encodes them, so the summary shows exactly what is signed.
+  // The arguments as the calldata encodes them, so the summary shows what is signed; anything cut is said first.
   const { args = [] } = decodeFunctionData({ abi: [item], data });
-  const shownArgs = item.inputs.map((param, index) => jsonValue(param, args[index]));
+  const cut: Cut = { truncated: false };
+  const shownArgs = item.inputs.map((param, index) => jsonValue(param, args[index], cut, signedText));
   const signature = onchainText(formatAbiItem(item).replace(/^function /, ''));
   const selector = data.slice(0, 10);
   const listed = item.inputs.map((param, index) => `${param.name ? `${onchainText(param.name)} = ` : ''}${JSON.stringify(shownArgs[index])}`).join(', ');
   const native = value ? `, sending ${grouped(amount(value, chain.nativeCurrency.decimals).formatted)} ${chain.nativeCurrency.symbol}` : '';
   const flagged = FLAGGED[selector]?.(args);
+  const inner = innerCalls(item.inputs, args);
+  const warnings = [
+    ...(flagged ? [flagged] : []),
+    ...(inner.length ? [`This call carries ${inner.join(', ')} inside its arguments, which can move or approve the sender's tokens; what those inner calls do is not shown here.`] : []),
+    ...(cut.truncated ? ['Some arguments are too long to show in full here; compare the calldata in the result before signing.'] : []),
+  ];
   return {
     to,
     data,
     value,
     effect: `call ${signature} (selector ${selector}) on ${to} with ${listed || 'no arguments'}${native}`,
-    warnings: flagged ? [flagged] : [],
+    warnings,
+    truncated: cut.truncated,
     abi: [item],
     details: { contract: to, function: signature, selector, args: shownArgs, value: amount(value, chain.nativeCurrency.decimals) },
   };
@@ -277,16 +344,19 @@ export const prepareTool = defineTool({
   title: 'Prepare transaction',
   description: 'Builds an unsigned transaction for a transfer (native or ERC-20), an ERC-20 approval or a contract call, and hands it off for the '
     + 'human to sign in their own wallet: an EIP-681 link, a cast send command, a Safe Transaction Builder file and the raw fields. The summary shows '
-    + "exactly what is signed (a call's decoded arguments too) and states risks first, such as an unlimited approval. It asks the node for a gas "
-    + 'estimate, which shows whether it would revert as of the latest block, but does not simulate its effects. Nothing is signed or sent.',
+    + "what is signed (a call's decoded arguments too, and says when one is too long to show) and states risks first, such as an unlimited approval "
+    + 'or a token call inside a multicall. Off mainnet, an ENS name resolves through its record for that chain. It asks the node for a gas estimate, '
+    + 'which shows whether it would revert as of the latest block, but does not simulate its effects. Nothing is signed or sent.',
   input,
   hints: READ_ONLY,
   async run(request): Promise<ToolResult> {
     validate(request);
     const pinned = await pinBlock(request.chain);
     const { chain } = pinned;
-    const sender = await resolveParty(parseTarget(request.from), chain.id, pinned.blockNumber);
-    const plan = request.kind === 'transfer' ? await transferPlan(pinned, request, await resolveParty(parseTarget(request.to!), chain.id, pinned.blockNumber))
+    // Funds move on this chain, so a name resolves through its record for this chain, not its Ethereum address.
+    const party = (value: string) => resolveParty(parseTarget(value), chain.id, pinned.blockNumber, { forChain: true });
+    const sender = await party(request.from);
+    const plan = request.kind === 'transfer' ? await transferPlan(pinned, request, await party(request.to!))
       : request.kind === 'approve' ? await approvePlan(pinned, request)
         : await callPlan(pinned, request);
     const [checked, fees] = await Promise.all([check(pinned, sender.address, plan), feePerGas(pinned)]);
@@ -321,6 +391,7 @@ export const prepareTool = defineTool({
         },
       },
       meta: pinned.meta(),
+      ...(plan.truncated ? { truncated: true } : {}),
     };
   },
 });
