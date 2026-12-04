@@ -1,4 +1,5 @@
-import { type Address, isAddress } from 'viem';
+import { type Address } from 'viem';
+import { parseContractAddress } from './address.js';
 import { resolveChainId, getSupportedNetworks } from '../chains.js';
 
 /**
@@ -13,9 +14,7 @@ export async function fetchContractABI(
   contractAddress: Address,
   network: string = 'ethereum'
 ): Promise<string> {
-  if (!isAddress(contractAddress)) {
-    throw new Error(`Invalid contract address: ${contractAddress}`);
-  }
+  const address = parseContractAddress(contractAddress);
 
   const apiKey = process.env.ETHERSCAN_API_KEY;
   if (!apiKey) {
@@ -36,7 +35,7 @@ export async function fetchContractABI(
     const url = new URL('https://api.etherscan.io/v2/api');
     url.searchParams.set('module', 'contract');
     url.searchParams.set('action', 'getabi');
-    url.searchParams.set('address', contractAddress);
+    url.searchParams.set('address', address);
     url.searchParams.set('chainid', chainId.toString());
     url.searchParams.set('apikey', apiKey);
 
