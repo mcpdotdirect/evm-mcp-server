@@ -6,7 +6,6 @@ export * from './transactions.js';
 export * from './contracts.js';
 export * from './tokens.js';
 export * from './ens.js';
-export * from './abi.js';
 export * from './wallet.js';
 export { utils as helpers } from './utils.js';
 

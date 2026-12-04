@@ -46,7 +46,8 @@ export interface ToolErrorData {
 const UNAVAILABLE = new Set(["HttpRequestError", "TimeoutError", "WebSocketRequestError", "SocketClosedError"]);
 const REVERTED = new Set(["ContractFunctionRevertedError", "ExecutionRevertedError", "RawContractError"]);
 const NOT_FOUND = new Set(["BlockNotFoundError", "TransactionNotFoundError", "TransactionReceiptNotFoundError"]);
-const INVALID = new Set(["InvalidAddressError", "AbiFunctionNotFoundError", "AbiEncodingLengthMismatchError", "InvalidAbiEncodingTypeError", "ZodError"]);
+const NO_DATA = new Set(["ContractFunctionZeroDataError", "AbiDecodingZeroDataError", "AbiDecodingDataSizeTooSmallError", "PositionOutOfBoundsError"]);
+const INVALID = new Set(["InvalidAddressError", "AbiFunctionNotFoundError", "AbiEncodingLengthMismatchError", "InvalidAbiEncodingTypeError", "IntegerOutOfRangeError", "InvalidBytesLengthError", "BytesSizeMismatchError", "AbiEncodingArrayLengthMismatchError", "ZodError"]);
 
 function names(error: unknown): string[] {
   const found: string[] = [];
@@ -82,6 +83,30 @@ function causeNumber(error: unknown, key: "status" | "code", name?: string): num
   return undefined;
 }
 
+/**
+ * What a revert said, built from viem's decoded fields rather than its message: the reason
+ * string or custom error is written by the contract's author, so it is sanitized like any
+ * onchain text, and so are the arguments of a custom error.
+ */
+function revertMessage(error: Error): string {
+  const seen = new Set<unknown>();
+  for (let current: unknown = error; current instanceof Error && !seen.has(current); current = current.cause) {
+    seen.add(current);
+    if (current.name !== "ContractFunctionRevertedError") continue;
+    const { reason, data, signature } = current as { reason?: unknown; data?: { errorName?: unknown; args?: unknown }; signature?: unknown };
+    if (typeof reason === "string" && reason) return `The call reverted: "${onchainText(reason)}"`;
+    if (data && typeof data.errorName === "string") {
+      const args = (Array.isArray(data.args) ? data.args : []).map(arg => (typeof arg === "string" || typeof arg === "bigint"
+        ? String(arg)
+        : JSON.stringify(arg, (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value))));
+      return `The call reverted with ${onchainText(`${data.errorName}(${args.join(", ")})`)}`;
+    }
+    if (typeof signature === "string") return `The call reverted with an unknown error ${onchainText(signature)}`;
+  }
+  const { details } = error as { details?: unknown };
+  return typeof details === "string" && details ? `The call reverted: ${onchainText(redactSecrets(details))}` : "The call reverted without a reason";
+}
+
 /** JSON-RPC codes that mean the node is busy or limited, not that the request is wrong. */
 const TRANSIENT_RPC_CODES = new Set([-32000, -32002, -32005, -32603]);
 
@@ -96,7 +121,7 @@ export function toEvmError(error: unknown): EvmError {
   const chain = names(error);
   const message = shortMessage(error);
   if (chain.some(name => REVERTED.has(name))) {
-    return new EvmError("CONTRACT_REVERTED", message, "Check the arguments and the contract's state; the call reverts as sent");
+    return new EvmError("CONTRACT_REVERTED", revertMessage(error), "Check the arguments and the contract's state; the call reverts as sent");
   }
   if (chain.some(name => UNAVAILABLE.has(name))) {
     const status = causeNumber(error, "status");
@@ -107,6 +132,9 @@ export function toEvmError(error: unknown): EvmError {
   }
   if (chain.some(name => NOT_FOUND.has(name))) {
     return new EvmError("NOT_FOUND", message, "Check the hash or number and the chain; it may not be mined yet", true);
+  }
+  if (chain.some(name => NO_DATA.has(name))) {
+    return new EvmError("INVALID_INPUT", message, "Check that the address has code on this chain and that the function and its return types are right");
   }
   if (chain.some(name => INVALID.has(name))) {
     return new EvmError("INVALID_INPUT", message, "Correct the input and call again");

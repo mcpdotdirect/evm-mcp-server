@@ -37,28 +37,3 @@ export async function isContract(addressOrEns: string, network = 'ethereum'): Pr
   const code = await client.getBytecode({ address });
   return code !== undefined && code !== '0x';
 }
-
-/**
- * Batch multiple contract read calls into a single RPC request using Multicall3
- * @param contracts Array of contract calls to batch
- * @param allowFailure If true, returns partial results even if some calls fail
- * @param network Network name or chain ID
- * @returns Array of results with status
- */
-export async function multicall(
-  contracts: Array<{
-    address: Address;
-    abi: any[];
-    functionName: string;
-    args?: any[];
-  }>,
-  allowFailure = true,
-  network = 'ethereum'
-): Promise<any> {
-  const client = getPublicClient(network);
-
-  return await client.multicall({
-    contracts: contracts as any,
-    allowFailure
-  });
-} 

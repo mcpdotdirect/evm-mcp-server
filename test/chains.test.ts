@@ -6,7 +6,6 @@ import * as viemChains from "viem/chains";
 import { base, hyperEvm, xLayerTestnet } from "viem/chains";
 import { getChain, getRpcUrl, getSupportedChainCount, getSupportedNetworks, isPublicHttpsUrl, networkNameMap, resetChainRegistry, resolveChainId } from "../src/core/chains.js";
 import { EvmError } from "../src/core/errors.js";
-import { fetchContractABI } from "../src/core/services/abi.js";
 import { ANVIL_ADDRESS } from "./helpers.js";
 
 describe("network resolution never falls back to mainnet", () => {
@@ -68,48 +67,6 @@ describe("getChain accepts a chain id as a string, like resolveChainId and getRp
 
   test("an unknown numeric string still throws", () => {
     expect(() => getChain("99999999")).toThrow("Unsupported network: 99999999");
-  });
-});
-
-describe("fetchContractABI", () => {
-  const realFetch = globalThis.fetch;
-  const realKey = process.env.ETHERSCAN_API_KEY;
-
-  afterEach(() => {
-    globalThis.fetch = realFetch;
-    if (realKey === undefined) delete process.env.ETHERSCAN_API_KEY; else process.env.ETHERSCAN_API_KEY = realKey;
-  });
-
-  test("rejects an unknown network without querying the explorer", async () => {
-    process.env.ETHERSCAN_API_KEY = "test";
-    const fetchMock = mock(() => Promise.reject(new Error("fetch must not be called")));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    await expect(fetchContractABI(ANVIL_ADDRESS, "ethreum")).rejects.toThrow("Unsupported network: ethreum");
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  test("rejects a prototype property name without querying the explorer", async () => {
-    process.env.ETHERSCAN_API_KEY = "test";
-    const fetchMock = mock(() => Promise.reject(new Error("fetch must not be called")));
-    globalThis.fetch = fetchMock as unknown as typeof fetch;
-
-    for (const key of ["constructor", "__proto__"]) {
-      await expect(fetchContractABI(ANVIL_ADDRESS, key)).rejects.toThrow(`Unsupported network: ${key}`);
-    }
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
-
-  test("queries the chain that was asked for", async () => {
-    process.env.ETHERSCAN_API_KEY = "test";
-    let requested = "";
-    globalThis.fetch = mock((url: string) => {
-      requested = url;
-      return Promise.resolve(new Response(JSON.stringify({ status: "1", result: "[]" })));
-    }) as unknown as typeof fetch;
-
-    await fetchContractABI(ANVIL_ADDRESS, "base");
-    expect(new URL(requested).searchParams.get("chainid")).toBe("8453");
   });
 });
 
