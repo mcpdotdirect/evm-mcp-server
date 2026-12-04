@@ -30,29 +30,39 @@ jobs:
   release-and-publish:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
-      packages: write
-      id-token: write
+      contents: write # create the GitHub release
+      id-token: write # npm trusted publishing (OIDC), which also signs provenance
     steps:
+      # main is protected by a ruleset whose bypass list holds org admins and this app,
+      # not GITHUB_TOKEN, so the bump commit is pushed with the app's token. Checkout
+      # keeps that token in .git/config for the push and tag steps below.
+      - name: Create release app token
+        id: app-token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
-          token: ${{ secrets.PAT_GITHUB }}
+          token: ${{ steps.app-token.outputs.token }}
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
-          node-version: '18.x'
+          node-version: '26' # trusted publishing needs npm 11.5.1+ and Node 22.14+
           registry-url: 'https://registry.npmjs.org'
+          package-manager-cache: false
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v1
+        uses: oven-sh/setup-bun@v2
         with:
           bun-version: latest
 
       - name: Install dependencies
-        run: bun install
+        run: bun install --frozen-lockfile
 
       - name: Configure Git
         run: |
@@ -62,17 +72,21 @@ jobs:
 
       - name: Bump version
         id: bump_version
+        env:
+          CUSTOM_VERSION: ${{ github.event.inputs.custom_version }}
+          VERSION_TYPE: ${{ github.event.inputs.version_type }}
         run: |
-          if [ -n "${{ github.event.inputs.custom_version }}" ]; then
-            echo "Using custom version ${{ github.event.inputs.custom_version }}"
-            npm version ${{ github.event.inputs.custom_version }} --no-git-tag-version
-            echo "VERSION=${{ github.event.inputs.custom_version }}" >> $GITHUB_ENV
+          if [ -n "$CUSTOM_VERSION" ]; then
+            echo "Using custom version $CUSTOM_VERSION"
+            npm version "$CUSTOM_VERSION" --no-git-tag-version
+            NEW_VERSION="$CUSTOM_VERSION"
           else
-            echo "Bumping ${{ github.event.inputs.version_type }} version"
-            NEW_VERSION=$(npm version ${{ github.event.inputs.version_type }} --no-git-tag-version)
-            echo "VERSION=${NEW_VERSION:1}" >> $GITHUB_ENV
+            echo "Bumping $VERSION_TYPE version"
+            NEW_VERSION=$(npm version "$VERSION_TYPE" --no-git-tag-version)
+            NEW_VERSION="${NEW_VERSION#v}"
           fi
-          echo "New version: ${{ env.VERSION }}"
+          echo "VERSION=$NEW_VERSION" >> "$GITHUB_ENV"
+          echo "New version: $NEW_VERSION"
 
       - name: Generate Changelog
         run: |
@@ -86,28 +100,28 @@ jobs:
         run: |
           git pull origin main --no-edit
           git add package.json CHANGELOG.md
-          git commit -m "Bump version to v${{ env.VERSION }}"
-          git push --force-with-lease
+          git commit -m "Bump version to v$VERSION"
+          git push
 
       - name: Create and push tag
         run: |
-          git tag -d "v${{ env.VERSION }}" 2>/dev/null || true
-          git push origin --delete "v${{ env.VERSION }}" 2>/dev/null || true
-          git tag -a "v${{ env.VERSION }}" -m "Release v${{ env.VERSION }}"
-          git push origin "v${{ env.VERSION }}"
+          git tag -d "v$VERSION" 2>/dev/null || true
+          git push origin --delete "v$VERSION" 2>/dev/null || true
+          git tag -a "v$VERSION" -m "Release v$VERSION"
+          git push origin "v$VERSION"
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ env.VERSION }}
           name: Release v${{ env.VERSION }}
           body_path: RELEASE_NOTES.md
           generate_release_notes: false
-        env:
-          GITHUB_TOKEN: ${{ secrets.PAT_GITHUB }}
+          token: ${{ secrets.GITHUB_TOKEN }}
 
+      # No token: npm exchanges the job's OIDC identity for a short-lived publish
+      # credential and adds provenance automatically.
       - name: Publish to npm
-        run: npm publish --access public --provenance --tag ${{ github.event.inputs.dist_tag || 'latest' }}
+        run: npm publish --access public --tag "$DIST_TAG"
         env:
-          # Restored the token here to ensure it works
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DIST_TAG: ${{ github.event.inputs.dist_tag || 'latest' }}
