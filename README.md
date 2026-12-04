@@ -73,8 +73,7 @@ All services are exposed through a consistent interface of MCP tools, resources,
 - **Read contract state** through view/pure functions
 - **Contract verification** to distinguish from EOAs
 - **Event logs** retrieval and filtering
-- **Automatic ABI fetching** from Etherscan v2 API across all 60+ networks (no need to know ABIs in advance)
-- **ABI parsing and validation** with function discovery
+- **Verified source and ABI** from Etherscan (with a key), Sourcify or Blockscout, with the proxy implementation
 
 ### Transactions
 
@@ -209,22 +208,13 @@ The mnemonic option supports hierarchical deterministic (HD) wallet derivation:
 - Store mnemonics securely - they provide access to all derived accounts
 - Consider using different account indices for different purposes
 
-#### API Keys (For ABI Fetching)
+#### Explorer API key (optional)
 
 ```bash
 export ETHERSCAN_API_KEY="your-api-key-here"
 ```
 
-This API key is optional but required for:
-
-- Automatic ABI fetching from block explorers (`get_contract_abi` tool)
-- Auto-fetching ABIs when reading contracts (`read_contract` tool with `abiJson` parameter)
-- The `fetch_and_analyze_abi` prompt
-
-Get your free API key from:
-
-- [Etherscan](https://etherscan.io/apis) - For Ethereum and compatible chains
-- The same key works across all 60+ EVM networks via the Etherscan v2 API
+`source` finds verified contracts without a key, on Sourcify and on the chain's Blockscout instance where viem lists one. With a key from [Etherscan](https://etherscan.io/apis), it tries Etherscan's V2 API first, which covers the chains its plan includes. `read_contract` and `multicall` still need the key to fetch an ABI by themselves. The key is redacted from every tool result and log.
 
 ### Server Configuration
 
@@ -488,7 +478,7 @@ console.log(result);
 
 ### Tools
 
-The server provides 14 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-design.md`). **All tools that accept address parameters support both Ethereum addresses and ENS names.**
+The server provides 14 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-design.md`). The v2 tools that accept addresses also take ENS names; `source` takes 0x addresses.
 
 #### Chains
 
@@ -496,7 +486,15 @@ The server provides 14 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-
 | --------- | ----------- | -------------- |
 | `chains`  | Without `chain`, lists supported chains (filter with `query`, page with `limit` and `offset`). With `chain`, its head block, gas price, transfer cost and RPC endpoint labels. With `block` too, that block by number, hash or tag | `chain`, `block`, `query` |
 
-`chains` answers in the 3.0 format: the text is a short summary, and `structuredContent` carries the data plus a `meta` object (chain id, block number and hash, endpoint labels). Amounts are `{raw, decimals, formatted}`, and an error carries `{code, message, next, retriable}`.
+#### Contracts
+
+| Tool Name | Description | Key Parameters |
+| --------- | ----------- | -------------- |
+| `source`  | Verified source and ABI from Etherscan (with `ETHERSCAN_API_KEY`), Sourcify or Blockscout, with the proxy kind and implementation. Shows the file that defines the contract, or `file`; long files page with `offset` | `chain`, `address`, `file`, `offset` |
+
+Text from explorers (contract names, file paths, ABI names) is sanitized, and source code shows invisible characters such as bidi overrides as `[U+202E]` code points.
+
+`chains` and `source` answer in the 3.0 format: the text is a short summary, and `structuredContent` carries the data plus a `meta` object (chain id, block number and hash, endpoint labels). Amounts are `{raw, decimals, formatted}`, and an error carries `{code, message, next, retriable}`.
 
 #### ENS Services
 
@@ -525,7 +523,6 @@ The server provides 14 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-
 
 | Tool Name          | Description                                                           | Key Parameters                                                                                   |
 | ------------------ | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `get_contract_abi` | Fetch contract ABI from block explorer (60+ networks)                 | `contractAddress` (address/ENS), `network`                                                       |
 | `read_contract`    | Read smart contract state (auto-fetches ABI if needed)                | `contractAddress`, `functionName`, `args[]`, `abiJson` (optional), `network`                     |
 | `multicall`        | Batch multiple read calls into a single RPC request (uses Multicall3) | `calls[]` (array of contract calls), `allowFailure` (optional), `network`                        |
 
@@ -589,6 +586,8 @@ mcp-evm-server/
 │   │   └── prompts.ts          # MCP prompts
 │   └── core/                   # Plain functions, no MCP imports
 │       ├── chains.ts           # Chain definitions and utilities
+│       ├── explorers.ts        # Verified source from Etherscan, Sourcify and Blockscout
+│       ├── tools/              # 3.0 tools: chains, source
 │       └── services/           # Blockchain services (balances, tokens, contracts, ...)
 ├── package.json
 ├── tsconfig.json

@@ -207,7 +207,7 @@ Provide analysis with clear sections:
 
 ${fetchAbi === 'true'
               ? `### With Full ABI (Fetched)
-1. Call \`get_contract_abi\` to fetch verified ABI
+1. Call \`source\` for the verified source and ABI
 2. Parse all available functions
 3. Call \`read_contract\` for important state functions
 4. Build comprehensive understanding

@@ -6,6 +6,7 @@ import { normalize } from 'viem/ens';
 import { withRedaction } from "./redaction.js";
 import { registerCoreTool } from "./register.js";
 import { chainsTool } from "../core/tools/chains.js";
+import { sourceTool } from "../core/tools/source.js";
 
 /**
  * Registers every tool. Tools moved to the 3.0 contract live in src/core/tools and are
@@ -20,6 +21,7 @@ export function registerEVMTools(mcpServer: McpServer) {
   const { getConfiguredWallet } = services;
 
   registerCoreTool(server, chainsTool);
+  registerCoreTool(server, sourceTool);
 
   // ============================================================================
   // ENS TOOLS (Read-only)
@@ -380,50 +382,6 @@ export function registerEVMTools(mcpServer: McpServer) {
   // ============================================================================
 
   server.registerTool(
-    "get_contract_abi",
-    {
-      description: "Fetch a contract's full ABI from Etherscan/block explorers. Use this to understand verified contracts before interacting. Requires ETHERSCAN_API_KEY. Supports 30+ EVM networks. Works best with verified contracts on block explorers.",
-      inputSchema: z.object({
-        contractAddress: z.string().describe("The contract address (0x...)"),
-        network: z.string().optional().describe("Network name or chain ID. Defaults to ethereum. Supported: ethereum, polygon, arbitrum, optimism, base, avalanche, gnosis, fantom, bsc, celo, scroll, linea, zksync, manta, blast, and testnets (sepolia, mumbai, arbitrum-sepolia, optimism-sepolia, base-sepolia, avalanche-fuji)")
-      }),
-      annotations: {
-        title: "Get Contract ABI",
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true
-      }
-    },
-    async ({ contractAddress, network = "ethereum" }) => {
-      try {
-        const abi = await services.fetchContractABI(contractAddress as Address, network);
-        const parsed = services.parseABI(abi);
-        const readableFunctions = services.getReadableFunctions(parsed);
-
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              contractAddress,
-              network,
-              abiFormat: "json",
-              readableFunctions,
-              totalFunctions: parsed.filter(i => i.type === 'function').length,
-              abi: parsed
-            }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error fetching ABI: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
-
-  server.registerTool(
     "read_contract",
     {
       description: "Call read-only functions on a smart contract. Automatically fetches ABI from block explorer if not provided (requires ETHERSCAN_API_KEY). Falls back to common functions if contract is not verified. Use this to query contract state and data.",
@@ -484,7 +442,7 @@ export function registerEVMTools(mcpServer: McpServer) {
               return {
                 content: [{
                   type: "text",
-                  text: `Error: Could not auto-fetch ABI (${fetchError instanceof Error ? fetchError.message : String(fetchError)}). Function '${functionName}' not in common signatures. Use get_contract_abi to fetch and provide the full ABI, or provide abiJson parameter.`
+                  text: `Error: Could not auto-fetch ABI (${fetchError instanceof Error ? fetchError.message : String(fetchError)}). Function '${functionName}' not in common signatures. Call source to see the verified ABI, or provide the abiJson parameter.`
                 }],
                 isError: true
               };
