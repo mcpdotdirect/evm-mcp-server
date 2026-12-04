@@ -1,5 +1,4 @@
 import { 
-  parseEther,
   parseUnits,
   formatUnits,
   type Address, 
@@ -12,6 +11,29 @@ import {
 import { getPublicClient, getWalletClient } from './clients.js';
 import { getChain } from '../chains.js';
 import { resolveAddress } from './ens.js';
+
+/**
+ * Parse a non-negative decimal amount into base units without rounding.
+ * viem's parseUnits reads "", "-" and "." as zero and rounds digits beyond the
+ * token's decimals, so a malformed amount would otherwise send a different value.
+ */
+export function parseExactAmount(amount: string, decimals: number): bigint {
+  if (!/^\d+(\.\d+)?$/.test(amount)) {
+    throw new Error('Amount must be a non-negative decimal string');
+  }
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 255) {
+    throw new Error('Invalid token decimals');
+  }
+  const fraction = (amount.split('.')[1] ?? '').replace(/0+$/, '');
+  if (fraction.length > decimals) {
+    throw new Error(`Amount exceeds ${decimals} decimal places; rounding is not allowed`);
+  }
+  const raw = parseUnits(amount, decimals);
+  if (raw >= 2n ** 256n) {
+    throw new Error('Amount exceeds uint256');
+  }
+  return raw;
+}
 
 // Standard ERC20 ABI for transfers
 const erc20TransferAbi = [
@@ -137,7 +159,7 @@ export async function transferETH(
     : privateKey as Hex;
   
   const client = getWalletClient(formattedKey, network);
-  const amountWei = parseEther(amount);
+  const amountWei = parseExactAmount(amount, 18);
   
   return client.sendTransaction({
     to: toAddress,
@@ -195,7 +217,7 @@ export async function transferERC20(
   const symbol = await contract.read.symbol();
   
   // Parse the amount with the correct number of decimals
-  const rawAmount = parseUnits(amount, decimals);
+  const rawAmount = parseExactAmount(amount, decimals);
   
   // Create wallet client for sending the transaction
   const walletClient = getWalletClient(formattedKey, network);
@@ -271,7 +293,7 @@ export async function approveERC20(
   const symbol = await contract.read.symbol();
   
   // Parse the amount with the correct number of decimals
-  const rawAmount = parseUnits(amount, decimals);
+  const rawAmount = parseExactAmount(amount, decimals);
   
   // Create wallet client for sending the transaction
   const walletClient = getWalletClient(formattedKey, network);
