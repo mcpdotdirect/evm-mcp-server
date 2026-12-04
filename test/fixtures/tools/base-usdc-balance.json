@@ -1,0 +1,52 @@
+{
+  "description": "an ERC-20 balance with decimals and symbol",
+  "recordedAt": "2026-12-04",
+  "tool": "get_token_balance",
+  "args": {
+    "address": "0x3304E22DDaa22bCdC5fCa2269b418046aE7b566A",
+    "tokenAddress": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "network": "base"
+  },
+  "calls": [
+    {
+      "chainId": 8453,
+      "method": "eth_call",
+      "params": [
+        {
+          "data": "0x70a082310000000000000000000000003304e22ddaa22bcdc5fca2269b418046ae7b566a",
+          "to": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+        },
+        "latest"
+      ],
+      "result": "0x000000000000000000000000000000000000000000000000000000128f086b7c"
+    },
+    {
+      "chainId": 8453,
+      "method": "eth_call",
+      "params": [
+        {
+          "data": "0x95d89b41",
+          "to": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+        },
+        "latest"
+      ],
+      "result": "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000045553444300000000000000000000000000000000000000000000000000000000"
+    },
+    {
+      "chainId": 8453,
+      "method": "eth_call",
+      "params": [
+        {
+          "data": "0x313ce567",
+          "to": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+        },
+        "latest"
+      ],
+      "result": "0x0000000000000000000000000000000000000000000000000000000000000006"
+    }
+  ],
+  "output": {
+    "isError": false,
+    "text": "{\n  \"network\": \"base\",\n  \"tokenAddress\": \"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\n  \"address\": \"0x3304E22DDaa22bCdC5fCa2269b418046aE7b566A\",\n  \"balance\": {\n    \"raw\": \"79709105020\",\n    \"formatted\": \"79709.10502\",\n    \"symbol\": \"USDC\",\n    \"decimals\": 6\n  }\n}"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "description": "a view call with a caller-supplied ABI",
+  "recordedAt": "2026-12-04",
+  "tool": "read_contract",
+  "args": {
+    "contractAddress": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "functionName": "symbol",
+    "abiJson": "[{\"type\":\"function\",\"name\":\"symbol\",\"inputs\":[],\"outputs\":[{\"type\":\"string\"}],\"stateMutability\":\"view\"}]",
+    "network": "base"
+  },
+  "calls": [
+    {
+      "chainId": 8453,
+      "method": "eth_call",
+      "params": [
+        {
+          "data": "0x95d89b41",
+          "to": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+        },
+        "latest"
+      ],
+      "result": "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000045553444300000000000000000000000000000000000000000000000000000000"
+    }
+  ],
+  "output": {
+    "isError": false,
+    "text": "{\n  \"contractAddress\": \"0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\",\n  \"function\": \"symbol\",\n  \"result\": \"USDC\",\n  \"abiSource\": \"provided\"\n}"
+  }
+}

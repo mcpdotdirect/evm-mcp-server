@@ -1,0 +1,47 @@
+{
+  "description": "an RPC error (a reverted call) replays with the same message",
+  "recordedAt": "2026-12-04",
+  "tool": "read_contract",
+  "args": {
+    "contractAddress": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    "functionName": "transfer",
+    "args": [
+      "0x0000000000000000000000000000000000000001",
+      "1000000000000000"
+    ],
+    "abiJson": "[{\"type\":\"function\",\"name\":\"transfer\",\"inputs\":[{\"type\":\"address\"},{\"type\":\"uint256\"}],\"outputs\":[{\"type\":\"bool\"}],\"stateMutability\":\"view\"}]",
+    "network": "base"
+  },
+  "calls": [
+    {
+      "chainId": 8453,
+      "method": "eth_call",
+      "params": [
+        {
+          "data": "0xa9059cbb000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000038d7ea4c68000",
+          "to": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+        },
+        "latest"
+      ],
+      "error": {
+        "code": 3,
+        "message": "execution reverted: ERC20: transfer from the zero address",
+        "data": "0x08c379a00000000000000000000000000000000000000000000000000000000000000020000000000000000000000000000000000000000000000000000000000000002545524332303a207472616e736665722066726f6d20746865207a65726f2061646472657373000000000000000000000000000000000000000000000000000000",
+        "body": {
+          "method": "eth_call",
+          "params": [
+            {
+              "data": "0xa9059cbb000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000038d7ea4c68000",
+              "to": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"
+            },
+            "latest"
+          ]
+        }
+      }
+    }
+  ],
+  "output": {
+    "isError": true,
+    "text": "Error reading contract: The contract function \"transfer\" reverted with the following reason:\nERC20: transfer from the zero address\n\nContract Call:\n  address:   0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913\n  function:  transfer(address, uint256)\n  args:              (0x0000000000000000000000000000000000000001, 1000000000000000)\n\nDocs: https://viem.sh/docs/contract/readContract\nVersion: viem@2.39.3"
+  }
+}
