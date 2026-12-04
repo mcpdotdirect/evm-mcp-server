@@ -1,8 +1,8 @@
 name: Check
 
 on:
+  # Every pull request, so stacked PRs (based on another PR's branch) are checked too.
   pull_request:
-    branches: [v3]
   push:
     branches: [v3]
 
