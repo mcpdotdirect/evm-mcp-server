@@ -18,6 +18,9 @@ const TOKEN = "0x3333333333333333333333333333333333333333";
 const SPENDER = "0x4444444444444444444444444444444444444444";
 const VAULT = "0x5555555555555555555555555555555555555555";
 const ZERO = "0x0000000000000000000000000000000000000000";
+// On Uniswap's token list (USDC on Base) and the curated spender list (Permit2), so they are named, not flagged.
+const KNOWN = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
 
 // No contract is verified unless a test says so, and no test reaches a real explorer.
 beforeEach(() => fakeExplorer({}));
@@ -46,11 +49,18 @@ describe("prepare", () => {
     expect(data.handoff.eip681).toBe(`ethereum:${TO}@8453?value=250000000000000000`);
     expect(data.handoff.cast).toBe(`cast send --chain 8453 --rpc-url <Base RPC URL> --from ${FROM} ${TO} --value 250000000000000000`);
     expect(data.handoff.safeTransactionBuilder).toMatchObject({ chainId: "8453", createdAt: 0x6553f100 * 1000, transactions: [{ to: TO, value: "250000000000000000", data: "0x" }] });
-    expect(result.summary).toStartWith(`Prepared for ${FROM} to send 0.25 ETH to ${TO}, on Base (chain 8453).`);
-    expect(result.summary).toContain("The node's gas estimate at block 100 on Base did not revert: about 21,000 gas, up to");
-    expect(result.summary).toContain("at current fees, plus the fee for posting it to the L1.");
-    expect(result.summary).toContain(`To sign it from ${FROM}: open the EIP-681 link in a wallet with that account selected`);
-    expect(result.summary).toContain("Its effects were not simulated. Nothing was signed or sent.");
+    expect(result.summary).toStartWith("Send 0.25 ETH to 0x222222...2222, on Base.");
+    expect(result.summary).toContain("Checked for obvious errors at block 100 on Base: it would not fail right now, but it was not simulated, so this is not a guarantee of what it does.");
+    expect(result.summary).toContain("The network fee is about");
+    expect(result.summary).toContain("plus a small fee to post it to Ethereum, paid from the sending account, which needs ETH to cover it.");
+    expect(result.summary).toContain("Nothing has been signed; 0x111111...1111 approves this in their own wallet.");
+    expect(result.summary).toContain("Before approving, the wallet should show: on Base, 0.25 ETH, to 0x222222...2222, from 0x111111...1111. If anything differs, reject it.");
+    expect(result.summary).toContain(`To approve, open this link in the person's own wallet: ethereum:${TO}@8453?value=250000000000000000`);
+    expect(result.summary).toContain(`If it does not open, send 0.25 ETH on Base to ${TO}.`);
+    // Internals stay in structuredContent, never in what the person reads.
+    expect(result.summary).not.toContain("base units");
+    expect(result.summary).not.toContain("cast send");
+    expect(result.summary).not.toContain("Safe Transaction");
   });
 
   test("an ERC-20 transfer encodes transfer() with the token's decimals", async () => {
@@ -61,42 +71,84 @@ describe("prepare", () => {
     expect(data.transaction).toMatchObject({ to: TOKEN, value: "0" });
     expect(data.handoff.eip681).toBe(`ethereum:${TOKEN}@8453/transfer?address=${TO}&uint256=1500000`);
     expect(data.handoff.cast).toBe(`cast send --chain 8453 --rpc-url <Base RPC URL> --from ${FROM} ${TOKEN} ${data.transaction.data}`);
-    expect(result.summary).toContain(`to send 1.5 "USDC" (${TOKEN}) [1500000 base units, 6 decimals] to ${TO}`);
+    // A token not on Uniswap's list is flagged by its own symbol, in quotes, with its address, before anything else.
+    expect(result.summary).toStartWith(`The token at ${TOKEN} is not on Uniswap's token list; it only calls itself "USDC". Check its address before trusting it.`);
+    expect(result.summary).toContain('Send 1.5 "USDC" to 0x222222...2222, on Base.');
+    expect(result.summary).not.toContain("base units");
+    expect(data).toMatchObject({ onTokenList: false, tokenSymbol: "USDC" });
   });
 
-  test("an unlimited approval is flagged before anything else", async () => {
-    fakeChain({ calls: { [TOKEN]: usdc() } });
-    const result = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: TOKEN, spender: SPENDER, amount: "unlimited" });
+  test("a token on Uniswap's list is named by the list, with no identity warning", async () => {
+    fakeChain({ calls: { [KNOWN]: usdc() } });
+    const result = await prepareTool.run({ chain: "base", from: FROM, kind: "transfer", to: TO, token: KNOWN, amount: "50" });
+    expect(result.summary).toStartWith("Send 50 USDC to 0x222222...2222, on Base.");
+    expect(result.summary).not.toContain("not on Uniswap's token list");
+    expect(result.summary).not.toContain('"USDC"');
+    expect(result.data).toMatchObject({ onTokenList: true });
+  });
+
+  test("an unlimited approval is refused without an explicit confirm, and offers the exact amount", async () => {
+    fakeChain({ calls: { [KNOWN]: usdc() } });
+    await expect(prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: KNOWN, spender: PERMIT2, amount: "unlimited" }))
+      .rejects.toMatchObject({ code: "INVALID_INPUT", detail: expect.stringContaining("An unlimited approval lets Uniswap Permit2"), next: expect.stringContaining("confirmUnlimited true") });
+    // A huge number typed out is unlimited too, and is refused the same way.
+    await expect(prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: KNOWN, spender: PERMIT2, amount: (maxUint256 / 10n ** 6n).toString() }))
+      .rejects.toMatchObject({ code: "INVALID_INPUT", next: expect.stringContaining("confirmUnlimited true") });
+  });
+
+  test("an unlimited approval with confirmUnlimited warns first and offers a cap", async () => {
+    fakeChain({ calls: { [KNOWN]: usdc() } });
+    const result = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: KNOWN, spender: PERMIT2, amount: "unlimited", confirmUnlimited: true });
     const data = result.data as Data;
-    expect(decodeFunctionData({ abi: erc20Abi, data: data.transaction.data })).toEqual({ functionName: "approve", args: [SPENDER, maxUint256] });
-    expect(data).toMatchObject({ amount: { unlimited: true }, warnings: [expect.stringContaining("unlimited approval")] });
-    expect(result.summary).toStartWith(`This is an unlimited approval: ${SPENDER} can move all of the sender's "USDC" (${TOKEN})`);
+    expect(decodeFunctionData({ abi: erc20Abi, data: data.transaction.data })).toEqual({ functionName: "approve", args: [PERMIT2, maxUint256] });
+    expect(data).toMatchObject({ amount: { unlimited: true }, spenderName: "Uniswap Permit2 (0x000000...8BA3)" });
+    expect(result.summary).toStartWith("Warning: this unlimited approval lets Uniswap Permit2 (0x000000...8BA3) move ALL of the holder's USDC, now and in future, until the approval is removed. This is a common way wallets are drained.");
+    expect(result.summary).toContain("A safer option is a capped approval for only the amount needed now");
+    expect(result.summary).not.toContain("base units");
+  });
 
-    const finite = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: TOKEN, spender: SPENDER, amount: "10" });
-    expect(finite.data).toMatchObject({ amount: { raw: "10000000", unlimited: false } });
-    expect(finite.summary).toStartWith("Prepared for");
+  test("a capped approval to a known spender names it and has no warning", async () => {
+    fakeChain({ calls: { [KNOWN]: usdc() } });
+    const result = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: KNOWN, spender: PERMIT2, amount: "10" });
+    expect(result.data).toMatchObject({ amount: { raw: "10000000", unlimited: false } });
+    expect(result.summary).toStartWith("Let Uniswap Permit2 (0x000000...8BA3) spend 10 USDC, on Base.");
+    expect(result.summary).toContain("Before approving, the wallet should show: on Base, token USDC, spender Uniswap Permit2 (0x000000...8BA3), amount 10 USDC, from 0x111111...1111.");
+  });
 
-    const typedOut = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: TOKEN, spender: SPENDER, amount: (maxUint256 / 10n ** 6n).toString() });
-    expect(typedOut.data).toMatchObject({ amount: { unlimited: true } });
-    expect(typedOut.summary).toStartWith("This is an unlimited approval");
+  test("a huge finite amount, short of the gate, warns like an unlimited approval", async () => {
+    fakeChain({ calls: { [KNOWN]: usdc() } });
+    // ~5e38 base units at 6 decimals: far more than any token could have, but below 2^255, so it
+    // is not gated. It must still get the unlimited warning, so a huge number cannot slip past it.
+    const huge = "500000000000000000000000000000000";
+    const result = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: KNOWN, spender: PERMIT2, amount: huge });
+    expect(result.data).toMatchObject({ amount: { unlimited: false, effectivelyUnlimited: true } });
+    expect(result.summary).toStartWith("Warning: this approval is for an effectively unlimited amount, far more USDC than could ever exist, so Uniswap Permit2 (0x000000...8BA3) can move all the holder has");
+  });
+
+  test("an unknown spender and an unlisted token are each flagged in an approval", async () => {
+    fakeChain({ calls: { [TOKEN]: usdc() } });
+    const result = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: TOKEN, spender: SPENDER, amount: "10" });
+    expect(result.summary).toContain(`The spender 0x444444...4444 is not on our list of known, trusted spenders; approve only an app the holder already uses and trusts.`);
+    expect(result.summary).toContain(`The token at ${TOKEN} is not on Uniswap's token list`);
+    expect(result.data).toMatchObject({ spenderName: null, onTokenList: false });
   });
 
   test("an approval for the token's whole supply is flagged, even short of unlimited", async () => {
-    fakeChain({ calls: { [TOKEN]: { abi: erc20Abi, handle: (name: string) => ({ symbol: "USDC", decimals: 6, approve: true, totalSupply: 5_000_000n })[name] } } });
-    const result = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: TOKEN, spender: SPENDER, amount: "5" });
+    fakeChain({ calls: { [KNOWN]: { abi: erc20Abi, handle: (name: string) => ({ symbol: "USDC", decimals: 6, approve: true, totalSupply: 5_000_000n })[name] } } });
+    const result = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: KNOWN, spender: PERMIT2, amount: "5" });
     expect(result.data).toMatchObject({ amount: { raw: "5000000", unlimited: false, coversSupply: true } });
-    expect(result.summary).toStartWith(`This approval covers the token's whole current supply: ${SPENDER} can move all of the sender's "USDC"`);
-    const part = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: TOKEN, spender: SPENDER, amount: "4.999999" });
-    expect(part.summary).toStartWith("Prepared for");
+    expect(result.summary).toStartWith("Warning: this approval covers the token's whole current supply, so Uniswap Permit2 (0x000000...8BA3) can move all of the holder's USDC until it is removed.");
+    const part = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: KNOWN, spender: PERMIT2, amount: "4.999999" });
+    expect(part.summary).toStartWith("Let Uniswap Permit2 (0x000000...8BA3) spend 4.999999 USDC, on Base.");
   });
 
   test("an approval for all the sender holds is flagged", async () => {
-    fakeChain({ calls: { [TOKEN]: { abi: erc20Abi, handle: (name: string) => ({ symbol: "USDC", decimals: 6, approve: true, totalSupply: 10n ** 15n, balanceOf: 2_000_000n })[name] } } });
-    const all = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: TOKEN, spender: SPENDER, amount: "2" });
+    fakeChain({ calls: { [KNOWN]: { abi: erc20Abi, handle: (name: string) => ({ symbol: "USDC", decimals: 6, approve: true, totalSupply: 10n ** 15n, balanceOf: 2_000_000n })[name] } } });
+    const all = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: KNOWN, spender: PERMIT2, amount: "2" });
     expect(all.data).toMatchObject({ amount: { raw: "2000000", coversBalance: true } });
-    expect(all.summary).toStartWith(`This approval covers all the sender holds of "USDC" (${TOKEN}): ${SPENDER} can move every token of it`);
-    const some = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: TOKEN, spender: SPENDER, amount: "1.5" });
-    expect(some.summary).toStartWith("Prepared for");
+    expect(all.summary).toStartWith("Warning: this approval covers everything the holder now holds of USDC, so Uniswap Permit2 (0x000000...8BA3) can move all of it until the approval is used or removed.");
+    const some = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: KNOWN, spender: PERMIT2, amount: "1.5" });
+    expect(some.summary).toStartWith("Let Uniswap Permit2 (0x000000...8BA3) spend 1.5 USDC, on Base.");
   });
 
   test("a contract call shows the arguments it encodes, named from the verified ABI, and a value it sends", async () => {
@@ -109,10 +161,12 @@ describe("prepare", () => {
     const data = result.data as Data;
     expect(decodeFunctionData({ abi: vaultAbi, data: data.transaction.data }).args).toEqual([42n, TO]);
     expect(data).toMatchObject({ function: "deposit(uint256,address)", selector: "0x6e553f65", args: ["42", TO], verifiedAbi: { source: "sourcify" } });
-    expect(result.summary).toStartWith("This call sends 0.1 ETH to the contract.\nPrepared for");
+    expect(result.summary).toStartWith("This call sends 0.1 ETH to the contract.\nCall deposit(uint256,address)");
     expect(data.transaction.value).toBe("100000000000000000");
     expect(data.handoff.eip681).toBeUndefined();
-    expect(result.summary).toContain(`to call deposit(uint256,address) (selector 0x6e553f65) on ${VAULT} with assets = "42", receiver = "${TO}", sending 0.1 ETH`);
+    expect(result.summary).toContain(`Call deposit(uint256,address) on ${VAULT} with assets = "42", receiver = "${TO}", sending 0.1 ETH, on Base.`);
+    // A contract call with no link falls back to the verify card, which names the counterparty argument.
+    expect(result.summary).toContain(`a contract call to 0x555555...5555, function deposit, receiver 0x222222...2222, sending 0.1 ETH`);
   });
 
   test("parameter names come only from a verified ABI, never from the request", async () => {
@@ -236,10 +290,13 @@ describe("prepare", () => {
       await expect(prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: fn, args: [TO, "1"] }))
         .rejects.toMatchObject({ code: "INVALID_INPUT", next: expect.stringContaining(`Use kind '${kind}', which names the token and amount for the signer`) });
     }
-    const result = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "setApprovalForAll(address,bool)", args: [SPENDER, true] });
-    expect(result.summary).toStartWith(`This call approves ${SPENDER} for every token of this contract the sender holds`);
+    // setApprovalForAll(operator, true) is an unlimited NFT approval, refused without confirm like an unlimited ERC-20 approval.
+    await expect(prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "setApprovalForAll(address,bool)", args: [SPENDER, true] }))
+      .rejects.toMatchObject({ code: "INVALID_INPUT", detail: expect.stringContaining("lets that operator move every token"), next: expect.stringContaining("confirmUnlimited true") });
+    const confirmed = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "setApprovalForAll(address,bool)", args: [SPENDER, true], confirmUnlimited: true });
+    expect(confirmed.summary).toStartWith(`This call approves ${SPENDER} for every token of this contract the sender holds`);
     const revoke = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "setApprovalForAll(address,bool)", args: [SPENDER, false] });
-    expect(revoke.summary).toStartWith("Prepared for");
+    expect(revoke.summary).toStartWith("Call setApprovalForAll(address,bool)");
   });
 
   test("Permit2 and NFT calls are flagged first", async () => {
@@ -277,7 +334,7 @@ describe("prepare", () => {
     const multiSend = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "multicall(bytes[] data)", args: [[packed]] });
     expect(multiSend.summary).toContain("This call carries approve(address,uint256) inside its arguments");
     const harmless = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "exec((address to, bytes data) call)", args: [[TOKEN, "0x12345678"]] });
-    expect(harmless.summary).toStartWith("Prepared for");
+    expect(harmless.summary).toStartWith("Call exec(");
   });
 
   test("a string argument shows its hidden characters, and an argument too long to show is refused", async () => {
@@ -286,7 +343,7 @@ describe("prepare", () => {
     fakeExplorer({ [VAULT]: { abi: noteAbi } });
     const hidden = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "note(string text)", args: [`pay\u202Eme\r\nnow to\u00A0x\u3164\u034F\u{E0100}  and   spaces`] });
     expect(hidden.summary).toContain('text = "pay[U+202E]me[U+000D]\\nnow to[U+00A0]x[U+3164][U+034F][U+E0100]  and   spaces"');
-    expect(hidden.summary).toStartWith("Prepared for");
+    expect(hidden.summary).toStartWith("Call note(");
     const tooLong = [
       { function: "note(string text)", args: ["a".repeat(513)] },
       { function: "store(bytes blob)", args: [`0x${"00".repeat(2048)}${encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [SPENDER, maxUint256] }).slice(2)}`] },
@@ -365,7 +422,10 @@ describe("prepare", () => {
     const data = result.data as Data;
     expect(data.check).toEqual({ status: "reverts", reason: 'it would revert with "transfer amount exceeds balance"' });
     expect(data.check).not.toHaveProperty("gasEstimate");
-    expect(result.summary).toContain('it would revert with "transfer amount exceeds balance". Fix that before sending.');
+    expect(result.summary).toContain('This would fail if it were sent (it would revert with "transfer amount exceeds balance"), so nothing was prepared to sign. Fix that first.');
+    expect(result.summary).not.toContain("To approve, open this link");
+    // A transaction that would fail is not handed to the person to sign: no link, cast or Safe file.
+    expect(data).not.toHaveProperty("handoff");
   });
 
   test("a custom error's tuple component named __proto__ shows in the revert reason", async () => {
@@ -384,6 +444,8 @@ describe("prepare", () => {
     fakeChain({ balances: { [FROM]: 1n } });
     const result = await prepareTool.run({ chain: "base", from: FROM, kind: "transfer", to: TO, amount: "1" });
     expect(result.data).toMatchObject({ check: { status: "insufficient funds", reason: `${FROM} does not hold enough ETH for the value and the gas` } });
+    expect(result.summary).toContain("the sending account does not have enough ETH on Base to cover this and the network fee. Add a little ETH and try again.");
+    expect(result.summary).not.toContain("To approve, open this link");
   });
 
   test("a node failure during the check is an error, not a verdict", async () => {

@@ -3,7 +3,8 @@ import { erc20Abi, maxUint256, parseAbi, type Address } from 'viem';
 import { checkedAddress } from '../address.js';
 import { parseTarget, partyText, resolveParty, type Party } from '../ens.js';
 import { EvmError } from '../errors.js';
-import { amount, grouped, onchainText, tokenLabel, type Amount, type ToolResult } from '../output.js';
+import { amount, grouped, onchainText, type Amount, type ToolResult } from '../output.js';
+import { knownToken, tokenShortLabel } from '../registry.js';
 import { defineTool, READ_ONLY } from '../tool.js';
 import { maybe, pinBlock, readEach, type Pinned } from './pinned.js';
 import { contractAddress } from './source.js';
@@ -38,6 +39,8 @@ interface TokenBalance {
   symbol?: string;
   /** Absent with balance when the contract did not answer as an ERC-20. */
   decimals?: number;
+  /** Whether chain and address match an entry on the vendored Uniswap default token list. */
+  onTokenList?: boolean;
   balance?: Amount;
   /** Null when the spender's allowance did not answer. */
   allowance?: (Amount & { unlimited: boolean }) | null;
@@ -54,28 +57,35 @@ async function holdings(pinned: Pinned, holder: Party, tokens: Address[], spende
     { address: token, abi: erc20Abi, functionName: 'symbol' },
     ...(spender ? [{ address: token, abi: erc20Abi, functionName: 'allowance', args: [owner, spender] }] : []),
   ]))]);
+  // The label sanitizes the raw symbol once, at the symbol cap; the structuredContent symbol is
+  // sanitized separately, so neither is escaped twice.
+  const labels: string[] = [];
   const balances: TokenBalance[] = tokens.map((token, index) => {
     const [balance, decimals, symbol, allowance] = answers.slice(index * perToken, (index + 1) * perToken) as [bigint?, number?, string?, bigint?];
+    labels[index] = tokenShortLabel(chain.id, token, symbol);
     if (balance === undefined || decimals === undefined || decimals > 255) return { address: token, error: 'does not answer as an ERC-20 token' };
     return {
       address: token,
       ...(symbol === undefined ? {} : { symbol: onchainText(symbol) }),
       decimals,
+      onTokenList: knownToken(chain.id, token) !== undefined,
       balance: amount(balance, decimals),
       ...(spender === undefined ? {} : { allowance: allowance === undefined ? null : { ...amount(allowance, decimals), unlimited: allowance >= UNLIMITED } }),
     };
   });
   const nativeAmount = amount(native, chain.nativeCurrency.decimals);
   const lines = [`${partyText(holder, pinned.chain.id)} ${pinned.at} holds ${grouped(nativeAmount.formatted)} ${chain.nativeCurrency.symbol}.`];
-  for (const entry of balances) {
-    const label = tokenLabel(entry.symbol, entry.address);
+  for (let index = 0; index < balances.length; index++) {
+    const entry = balances[index];
+    const label = labels[index];
     if (entry.error) {
       lines.push(`${label}: ${entry.error}.`);
       continue;
     }
     const allowance = entry.allowance === undefined ? ''
       : entry.allowance === null ? `; allowance() did not answer for ${spender}`
-        : `; ${spender} may spend ${entry.allowance.unlimited ? 'an unlimited amount' : grouped(entry.allowance.formatted)}`;
+        : entry.allowance.unlimited ? `; warning: ${spender} may already spend an unlimited amount of this token, a standing permission worth reviewing`
+          : `; ${spender} may spend ${grouped(entry.allowance.formatted)}`;
     lines.push(`${label}: ${grouped(entry.balance!.formatted)}${allowance}.`);
   }
   return {

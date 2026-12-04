@@ -113,7 +113,7 @@ export const sourceTool = defineTool({
       requireAnswer(attempts);
       const incomplete = attempts.some(attempt => attempt.outcome === 'unavailable');
       return {
-        summary: `${target} on ${resolved.name} has no verified source: ${describeAttempts(attempts)}.`
+        summary: `${target} on ${resolved.name} has no published (verified) source, so its code cannot be read: ${describeAttempts(attempts)}.`
           + (incomplete ? ' An explorer did not answer, so the contract may be verified there; try again shortly.' : ''),
         data: { verified: false, ...(incomplete ? { incomplete: true } : {}), address: target, tried: attempts },
         meta,
@@ -131,7 +131,7 @@ export const sourceTool = defineTool({
     const page = content.slice(offset, offset + MAX_SOURCE_CHARS);
     const truncated = offset + page.length < content.length;
     const path = chosen ? onchainText(chosen.path) : undefined;
-    const functions = viewFunctions(contract.abi).map(onchainText);
+    const functions = viewFunctions(contract.abi).map(signature => onchainText(signature));
     const abi = safeAbi(contract.abi);
     const abiFits = JSON.stringify(abi).length <= MAX_ABI_CHARS;
     const proxy = contract.proxyKind ? { kind: onchainText(contract.proxyKind), implementations: contract.implementations } : undefined;

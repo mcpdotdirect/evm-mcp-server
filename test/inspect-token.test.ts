@@ -54,7 +54,7 @@ describe("inspect", () => {
     expect((await inspectTool.run({ chain: "base", target: IMPL })).data).toMatchObject({ proxy: { kind: "ERC-1167 minimal", implementation: TARGET } });
     const diamond = await inspectTool.run({ chain: "base", target: "0x4444444444444444444444444444444444444444" });
     expect(diamond.data).toMatchObject({ proxy: { kind: "Diamond", facets: [TARGET, IMPL], facetCount: 2 } });
-    expect(diamond.summary).toContain("a Diamond proxy, 2 facets; not verified.");
+    expect(diamond.summary).toContain("a Diamond proxy, 2 facets; its code is not published.");
   });
 
   test("a node failure while probing is an error, not 'not a proxy', including a -32603 that viem reports as a revert", async () => {
@@ -153,8 +153,36 @@ describe("token", () => {
       },
     });
     const result = await tokenTool.run({ chain: "base", address: TARGET });
-    expect(result.data).toMatchObject({ name: "Maker", symbol: "MKR", decimals: 18, totalSupply: { raw: "1234567890123456789012345678", formatted: "1234567890.123456789012345678" }, verified: false });
-    expect(result.summary).toBe(`"MKR" (${TARGET}) on Base is "Maker", with 18 decimals and a total supply of 1,234,567,890.123456789012345678 "MKR", at block 100 on Base. Not verified.`);
+    expect(result.data).toMatchObject({ name: "Maker", symbol: "MKR", decimals: 18, totalSupply: { raw: "1234567890123456789012345678", formatted: "1234567890.123456789012345678" }, verified: false, onTokenList: false });
+    expect(result.summary).toBe(`A token calling itself "MKR" at 0x111111...1111 (not on Uniswap's token list) on Base. It reports the name "Maker". Its code is not published, so no one can read what it really does. It has 18 decimals and a total supply of 1,234,567,890.123456789012345678. Read at block 100 on Base. A name alone proves nothing about what a token is or does.`);
+  });
+
+  test("a symbol with a quote and a backslash is escaped once, not twice", async () => {
+    noExplorer();
+    const abi = parseAbi(["function name() view returns (string)", "function symbol() view returns (string)", "function decimals() view returns (uint8)", "function totalSupply() view returns (uint256)"]);
+    fakeChain({
+      code: { [TARGET]: "0x60" },
+      calls: { [TARGET]: { abi, handle: (name) => name === "name" ? "Risky Coin" : name === "symbol" ? 'A"B\\C' : name === "decimals" ? 18 : 1_000n } },
+    });
+    const result = await tokenTool.run({ chain: "base", address: TARGET });
+    // onchainText escapes " and \ once: the summary shows A\"B\\C, never the doubly-escaped A\\\"B\\\\C.
+    expect(result.summary).toContain(String.raw`calling itself "A\"B\\C" at`);
+    expect(result.summary).not.toContain(String.raw`A\\"`);
+    expect(result.data).toMatchObject({ symbol: String.raw`A\"B\\C` });
+  });
+
+  test("a token on Uniswap's list is named by the list, not by its own symbol", async () => {
+    noExplorer();
+    const usdcBase = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+    fakeChain({
+      code: { [usdcBase]: "0x60" },
+      calls: { [usdcBase]: { abi: parseAbi(["function name() view returns (string)", "function symbol() view returns (string)", "function decimals() view returns (uint8)", "function totalSupply() view returns (uint256)"]), handle: (name) => name === "name" ? "USD Coin" : name === "symbol" ? "USDC" : name === "decimals" ? 6 : 1_000_000_000_000n } },
+    });
+    const result = await tokenTool.run({ chain: "base", address: usdcBase });
+    expect(result.data).toMatchObject({ symbol: "USDC", decimals: 6, onTokenList: true });
+    expect(result.summary).toStartWith("USDC (on Uniswap's token list) on Base. It reports the name \"USD Coin\".");
+    expect(result.summary).toContain("a total supply of 1,000,000.");
+    expect(result.summary).not.toContain("calling itself");
   });
 
   test("an address with no code, and a contract that is not a token", async () => {
@@ -173,7 +201,7 @@ describe("token", () => {
     decimals = 6n;
     const result = await tokenTool.run({ chain: "base", address: TARGET });
     expect(result.data).not.toHaveProperty("totalSupply");
-    expect(result.summary).toContain("with 6 decimals (totalSupply() did not answer)");
+    expect(result.summary).toContain("It has 6 decimals; totalSupply() did not answer.");
   });
 
   test("a node failure is an error, not 'not a token'", async () => {

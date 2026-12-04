@@ -83,7 +83,7 @@ describe("source", () => {
     });
     const result = await sourceTool.run({ chain: "base", address: TOKEN });
     expect(result.data).toMatchObject({ verified: false });
-    expect(result.summary).toStartWith(`${TOKEN} on Base has no verified source: etherscan unavailable (connect failed for`);
+    expect(result.summary).toStartWith(`${TOKEN} on Base has no published (verified) source, so its code cannot be read: etherscan unavailable (connect failed for`);
     expect(result.summary).toContain("sourcify not verified, blockscout skipped (no Blockscout instance for this chain).");
     expect(JSON.stringify(result)).not.toContain("ETHERSCANKEY123456");
   });

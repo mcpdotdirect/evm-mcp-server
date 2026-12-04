@@ -178,7 +178,7 @@
   ],
   "output": {
     "isError": false,
-    "text": "Transaction 0x5d60924e4cfb333cfc933e1fab98c7d8050c584fcfb2aee8c1afd5c3ff2874d8 succeeded at block 65,870,000 on Base: 0x4bC44D6d487d4806De89112a49555895Cde00673 called transferFrom(address,address,uint256) on 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913. Fee 0.00000032403671741 ETH (53,292 gas).\nToken events:\n- 25.25 \"USDC\" (0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913) from 0x4c2c0F0bB2631B02aC9299C59690914ee7A200B8 to 0x3EF8F26c014276B1836430547365d91f539a7Df1",
+    "text": "This transaction went through on Base.\nToken movements:\n- 25.25 USDC from 0x4c2c0F0bB2631B02aC9299C59690914ee7A200B8 to 0x3EF8F26c014276B1836430547365d91f539a7Df1\nThese are the token movements the transaction logged; it may also do things it does not log, so this is what it reported, not a full audit.\nThe network fee was about 0.00000032403671741 ETH.",
     "structuredContent": {
       "hash": "0x5d60924e4cfb333cfc933e1fab98c7d8050c584fcfb2aee8c1afd5c3ff2874d8",
       "status": "success",

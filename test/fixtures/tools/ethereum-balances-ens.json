@@ -447,7 +447,7 @@
   ],
   "output": {
     "isError": false,
-    "text": "\"vitalik.eth\" (0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045) at block 26,550,000 on Ethereum holds 5.801590281237777884 ETH.\n\"USDC\" (0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48): 42.19105; 0x000000000022D473030F116dDEE9F6B43aC78BA3 may spend 0.\n\"WETH\" (0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2): 1.468927766030343079; 0x000000000022D473030F116dDEE9F6B43aC78BA3 may spend 0.",
+    "text": "\"vitalik.eth\" (0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045) at block 26,550,000 on Ethereum holds 5.801590281237777884 ETH.\nUSDC: 42.19105; 0x000000000022D473030F116dDEE9F6B43aC78BA3 may spend 0.\nWETH: 1.468927766030343079; 0x000000000022D473030F116dDEE9F6B43aC78BA3 may spend 0.",
     "structuredContent": {
       "owner": "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
       "ens": "vitalik.eth",
@@ -464,6 +464,7 @@
           "address": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
           "symbol": "USDC",
           "decimals": 6,
+          "onTokenList": true,
           "balance": {
             "raw": "42191050",
             "decimals": 6,
@@ -480,6 +481,7 @@
           "address": "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
           "symbol": "WETH",
           "decimals": 18,
+          "onTokenList": true,
           "balance": {
             "raw": "1468927766030343079",
             "decimals": 18,

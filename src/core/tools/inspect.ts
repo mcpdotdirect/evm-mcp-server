@@ -70,7 +70,7 @@ export const inspectTool = defineTool({
   name: 'inspect',
   title: 'Inspect an address',
   description: 'Says what an address is on a chain: a wallet, a contract, or a wallet delegated to code (EIP-7702). '
-    + "For a contract, its proxy kind and implementation (Diamond facets too) and whether its source is verified. Also the address's ENS name, "
+    + "For a contract, whether its code is published (verified), its proxy kind and implementation (Diamond facets too). Also the address's ENS name, "
     + 'or the address an ENS name resolves to.',
   input,
   hints: READ_ONLY,
@@ -107,9 +107,9 @@ export const inspectTool = defineTool({
         ? `its explorer reports a "${shownProxy.kind}" proxy${detail}`
         : `a ${shownProxy.kind} proxy${detail}`);
     }
-    if (contract) parts.push(`verified on ${contract.provider} as "${onchainText(contract.name) || 'unnamed contract'}"`);
-    else if (verified === false) parts.push('not verified');
-    else if (verified === null) parts.push('verification unknown (an explorer did not answer)');
+    if (contract) parts.push(`its code is published, verified on ${contract.provider} as "${onchainText(contract.name) || 'unnamed contract'}"`);
+    else if (verified === false) parts.push('its code is not published');
+    else if (verified === null) parts.push('whether its code is published could not be checked just now');
     const ensText = parsed.name ? `"${ens.name}" resolves to it on ENS`
       : ens.failed ? 'The ENS lookup failed' : ens.name ? `Its ENS name is "${ens.name}"` : 'It has no ENS name';
     const ensWhen = onMainnet ? '' : ' (ENS read on Ethereum mainnet at its latest block)';
