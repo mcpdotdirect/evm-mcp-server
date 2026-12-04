@@ -273,10 +273,10 @@ The HTTP server reads these environment variables:
 
 Tools use Ethereum mainnet when `network` is omitted. Any chain viem ships with a public https RPC resolves by chain id or name (`base`, `8453`, `hyperEvm`). An unrecognised network is an error, never a silent switch to mainnet.
 
-- `EVM_RPC_<chainId>`: your own RPC endpoints for a chain, comma-separated (so a URL cannot itself contain a comma) and tried in order when one fails to answer, for example `EVM_RPC_8453="https://base-mainnet.g.alchemy.com/v2/KEY,https://mainnet.base.org"`. Without it a chain uses viem's public default, which can be rate-limited.
+- `EVM_RPC_<chainId>`: your own RPC endpoints for a chain, comma-separated (so a URL cannot itself contain a comma) and tried in order when one fails to answer, for example `EVM_RPC_8453="https://base-mainnet.g.alchemy.com/v2/KEY,https://mainnet.base.org"`. Without it a chain uses viem's public default, which can be rate-limited. The server checks every override at startup and refuses an empty entry or a URL that is not http or https. Endpoints are called without following redirects, so give the URL a provider redirects to rather than the one it redirects from.
 - `EVM_CHAINS_FILE`: path to a JSON file of chains to add, or to replace viem's definition of: `{ "chains": [{ "id": 777, "name": "My Chain", "aliases": ["mychain"], "nativeCurrency": { "name": "Ether", "symbol": "ETH", "decimals": 18 }, "rpcUrls": ["https://rpc.mychain.example"] }] }`. This is also how to reach a local node such as anvil.
 
-RPC URLs often carry API keys, so tools never show them: outputs and errors name an endpoint by its label (`EVM_RPC_8453#1`, `EVM_CHAINS_FILE#1` or `public`), and configured URLs, private keys, mnemonics and the Etherscan key are scrubbed from every tool result.
+RPC URLs often carry API keys, so tools never show them: outputs and errors name an endpoint by its label (`EVM_RPC_8453#1`, `EVM_CHAINS_FILE#1` or `public`), and configured URLs, private keys, mnemonics and the Etherscan key are scrubbed from every tool result, error and log line. That includes the parts of a URL an RPC server might echo back on their own: its password, the `Authorization: Basic` token built from it, key-like path segments and host labels, and query values. A short key made only of letters is caught inside the full URL or a query parameter named like a credential (`apikey=`, `token=`), but not alone in a path.
 
 ## 🚀 Usage
 

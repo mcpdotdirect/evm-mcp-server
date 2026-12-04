@@ -7,6 +7,7 @@
  * label, because keyed URLs carry API keys in the path or query.
  */
 import { type Chain } from 'viem';
+import { mnemonicToAccount } from 'viem/accounts';
 import { CHAINS_FILE_ENV, getChain, getChainsFileUrls, isChainFromFile } from './chains.js';
 import { EvmError } from './errors.js';
 
@@ -23,31 +24,41 @@ export interface Endpoint {
 
 function parseOverride(chainId: number, value: string): Endpoint[] {
   const name = `${RPC_ENV_PREFIX}${chainId}`;
-  const urls = value.split(',').map(url => url.trim()).filter(Boolean);
-  return urls.map((url, index) => {
+  const next = `Set ${name} to one or more comma-separated http(s) URLs`;
+  return value.split(',').map((entry, index) => {
+    const url = entry.trim();
     const label = `${name}#${index + 1}`;
+    if (!url) throw new EvmError('RPC_CONFIG_INVALID', `${label} is empty`, next);
     let parsed: URL;
     try {
       parsed = new URL(url);
     } catch {
       // The value is a secret; name the variable and position, never the value.
-      throw new EvmError('RPC_CONFIG_INVALID', `${label} is not a valid URL`, `Set ${name} to one or more comma-separated http(s) URLs`);
+      throw new EvmError('RPC_CONFIG_INVALID', `${label} is not a valid URL`, next);
     }
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-      throw new EvmError('RPC_CONFIG_INVALID', `${label} must be an http or https URL`, `Set ${name} to one or more comma-separated http(s) URLs`);
+      throw new EvmError('RPC_CONFIG_INVALID', `${label} must be an http or https URL`, next);
     }
     return { url, label, source: 'env' as const };
   });
 }
 
+/**
+ * Checks every `EVM_RPC_<chainId>` value, so a malformed override stops the server at startup
+ * instead of failing the first call to that chain.
+ */
+export function validateRpcOverrides(env: NodeJS.ProcessEnv = process.env): void {
+  for (const [name, value] of Object.entries(env)) {
+    const id = name.startsWith(RPC_ENV_PREFIX) ? name.slice(RPC_ENV_PREFIX.length) : '';
+    if (/^\d+$/.test(id) && value !== undefined && value.trim() !== '') parseOverride(Number(id), value);
+  }
+}
+
 /** The endpoints for a chain, in the order they are tried. */
 export function getEndpoints(chainIdentifier: number | string, env: NodeJS.ProcessEnv = process.env): Endpoint[] {
   const chain: Chain = getChain(chainIdentifier);
-  const override = env[`${RPC_ENV_PREFIX}${chain.id}`]?.trim();
-  if (override) {
-    const endpoints = parseOverride(chain.id, override);
-    if (endpoints.length) return endpoints;
-  }
+  const override = env[`${RPC_ENV_PREFIX}${chain.id}`];
+  if (override !== undefined && override.trim() !== '') return parseOverride(chain.id, override);
   const fromFile = isChainFromFile(chain.id);
   return chain.rpcUrls.default.http.map((url, index) => ({
     url,
@@ -68,8 +79,8 @@ const SECRET_ENV = ['EVM_PRIVATE_KEY', 'EVM_MNEMONIC', 'ETHERSCAN_API_KEY'];
  */
 const MNEMONIC_SEPARATOR = '(?:\\s|\\\\+(?:[nrt]|u00(?:0[9ad]|20)))+';
 
-/** A path segment, query value or password this long is treated as a key wherever it appears. */
-const MIN_SECRET_PART = 16;
+/** A URL password at least this long is redacted on its own, wherever it appears. */
+const MIN_PASSWORD = 6;
 
 interface Secret {
   pattern: RegExp;
@@ -80,53 +91,131 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** A part in its raw, decoded and re-encoded forms; a malformed escape keeps the raw form. */
+/**
+ * Whether a host label, path segment, query key or query value looks like an API key rather than
+ * a word: 8 or more characters mixing letters and digits with no `-` or `.`, an unbroken run of
+ * 16 or more letters and digits, or anything of 32 characters or more. Route and network names
+ * such as `v2`, `rpc`, `optimism-sepolia` or `ethereum-mainnet-v2` stay readable. A short key
+ * made only of letters is caught in a query parameter named like a credential, and inside the
+ * full URL, but not on its own in a path.
+ */
+function isKeyLike(part: string): boolean {
+  return (part.length >= 8 && /\d/.test(part) && /[a-z]/i.test(part) && !/[-.]/.test(part))
+    || (/^[a-z0-9]{16,}$/i.test(part) && /[a-z]/i.test(part))
+    || part.length >= 32;
+}
+
+/** Query parameter names whose value is a credential whatever it looks like. */
+const CREDENTIAL_PARAM = /key|token|secret|auth|sig|pass/i;
+
+/** A part as configured, percent-decoded (with `+` as a space or not) and re-encoded both ways. */
 function partForms(raw: string): string[] {
   const forms = [raw];
-  try {
-    const decoded = decodeURIComponent(raw.replace(/\+/g, ' '));
-    forms.push(decoded, decodeURIComponent(raw), encodeURIComponent(decoded));
-  } catch {
-    // Not valid percent-encoding: the raw form still matches.
+  for (const decode of [(text: string) => decodeURIComponent(text.replace(/\+/g, ' ')), decodeURIComponent]) {
+    try {
+      const decoded = decode(raw);
+      forms.push(decoded, encodeURIComponent(decoded), new URLSearchParams([['k', decoded]]).toString().slice(2));
+    } catch {
+      // Not valid percent-encoding: the raw form still matches.
+    }
   }
   return forms;
 }
 
+/** A string as it reads inside JSON (`\"`, `\/`, `&`) and inside an HTML error page (`&amp;`). */
+function escapedForms(text: string): string[] {
+  const json = JSON.stringify(text).slice(1, -1);
+  return [text, json, json.replace(/\//g, '\\/'), json.replace(/&/g, '\\u0026'), text.replace(/&/g, '&amp;')];
+}
+
+/** The `Authorization: Basic` tokens viem derives from a URL's username and password. */
+function basicTokens(username: string, password: string): string[] {
+  const pairs = [`${username}:${password}`];
+  try {
+    pairs.push(`${decodeURIComponent(username)}:${decodeURIComponent(password)}`);
+  } catch {
+    // viem cannot decode it either.
+  }
+  return pairs.flatMap(pair => {
+    const tokens = [Buffer.from(pair, 'latin1').toString('base64'), Buffer.from(pair, 'utf8').toString('base64')];
+    return tokens.flatMap(token => [token, token.replace(/=+$/, '')]);
+  });
+}
+
 /**
- * The forms a URL can take in error text: as configured, as `new URL()` normalizes it (lowercase
- * host, resolved dot segments, no userinfo, trailing slash), with or without the scheme. Each
- * matches case-insensitively and maps to the endpoint's label. Path segments, query values and a
- * password of at least MIN_SECRET_PART characters map to the label on their own too, raw, decoded
- * or re-encoded; a shorter key is caught only inside the URL.
+ * The forms a URL can take in error text: as configured, as `new URL()` normalizes it (default
+ * port dropped, dot segments resolved, no fragment, with and without userinfo and the trailing
+ * slash), and with or without the scheme. The password, the Basic token viem sends, any
+ * key-like host label, path segment or query key or value, and the value of a query parameter
+ * named like a credential map to the endpoint's label on their own too, so a server echoing only
+ * `/v2/<key>` or a header leaks nothing.
  */
 function urlSecrets(url: string, label: string): Secret[] {
   const forms = new Set<string>([url]);
-  const parts: string[] = [];
+  const parts = new Set<string>();
+  const tokens = new Set<string>();
   try {
     const parsed = new URL(url);
-    if (parsed.username) parts.push(...partForms(parsed.username));
-    if (parsed.password) parts.push(...partForms(parsed.password));
-    parsed.username = '';
-    parsed.password = '';
     forms.add(parsed.href);
-    forms.add(parsed.href.replace(/\/$/, ''));
-    for (const segment of parsed.pathname.split('/')) if (segment) parts.push(...partForms(segment));
-    for (const pair of parsed.search.replace(/^\?/, '').split('&')) {
-      const value = pair.slice(pair.indexOf('=') + 1);
-      if (value) parts.push(...partForms(value));
+    parsed.hash = '';
+    forms.add(parsed.href);
+    const { username, password } = parsed;
+    if (username || password) {
+      for (const token of basicTokens(username, password)) tokens.add(token);
+      if (password.length >= MIN_PASSWORD) partForms(password).forEach(form => parts.add(form));
+      if (isKeyLike(username)) partForms(username).forEach(form => parts.add(form));
+      parsed.username = '';
+      parsed.password = '';
+      forms.add(parsed.href);
+    }
+    const candidates = [...parsed.hostname.split('.'), ...parsed.pathname.split('/'), ...parsed.search.replace(/^\?/, '').split(/[&=]/)];
+    for (const candidate of candidates) {
+      const variants = partForms(candidate);
+      if (variants.some(isKeyLike)) variants.forEach(form => parts.add(form));
+    }
+    for (const [name, value] of parsed.searchParams) {
+      if (CREDENTIAL_PARAM.test(name) && value.length >= 4) {
+        for (const form of [value, ...partForms(encodeURIComponent(value))]) parts.add(form);
+      }
     }
   } catch {
     // Not a URL: only the literal form is matched.
   }
   for (const form of [...forms]) {
-    const bare = form.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+    const unslashed = form.replace(/\/$/, '');
+    forms.add(unslashed);
+    const bare = unslashed.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
     if (bare.length > 8) forms.add(bare);
   }
-  const longParts = new Set(parts.filter(part => part.length >= MIN_SECRET_PART));
+  const matchAnyCase = [...forms, ...parts].flatMap(escapedForms).filter(Boolean);
   return [
-    ...[...forms].map(form => ({ pattern: new RegExp(escapeRegExp(form), 'gi'), replacement: label })),
-    ...[...longParts].map(part => ({ pattern: new RegExp(escapeRegExp(part), 'g'), replacement: label })),
+    ...[...new Set(matchAnyCase)].map(text => ({ pattern: new RegExp(escapeRegExp(text), 'gi'), replacement: label })),
+    // base64 is case-sensitive.
+    ...[...tokens].map(token => ({ pattern: new RegExp(escapeRegExp(token), 'g'), replacement: label })),
   ];
+}
+
+const derivedKeys = new Map<string, string | null>();
+
+/** The private key derived from EVM_MNEMONIC, cached, or null when it cannot be derived. */
+function mnemonicKey(mnemonic: string, accountIndex: string | undefined): string | null {
+  const cacheKey = `${accountIndex ?? '0'} ${mnemonic}`;
+  if (!derivedKeys.has(cacheKey)) {
+    let key: string | null = null;
+    try {
+      const privateKey = mnemonicToAccount(mnemonic, { accountIndex: Number.parseInt(accountIndex || '0', 10) }).getHdKey().privateKey;
+      if (privateKey) key = Buffer.from(privateKey).toString('hex');
+    } catch {
+      // An invalid mnemonic has no key to leak.
+    }
+    derivedKeys.set(cacheKey, key);
+  }
+  return derivedKeys.get(cacheKey) ?? null;
+}
+
+/** A hex private key in any case, with or without 0x. */
+function hexKeySecret(key: string): Secret {
+  return { pattern: new RegExp(`(?:0x)?${escapeRegExp(key.replace(/^0x/i, ''))}`, 'gi'), replacement: '[redacted]' };
 }
 
 /** Every configured secret: RPC override URLs and chains-file URLs map to labels; keys and mnemonics to `[redacted]`. */
@@ -135,8 +224,8 @@ function secretsIn(env: NodeJS.ProcessEnv): Secret[] {
   for (const [name, value] of Object.entries(env)) {
     if (!value) continue;
     if (name.startsWith(RPC_ENV_PREFIX) && /^\d+$/.test(name.slice(RPC_ENV_PREFIX.length))) {
-      value.split(',').map(url => url.trim()).filter(Boolean).forEach((url, index) => {
-        secrets.push(...urlSecrets(url, `${name}#${index + 1}`));
+      value.split(',').forEach((url, index) => {
+        if (url.trim()) secrets.push(...urlSecrets(url.trim(), `${name}#${index + 1}`));
       });
     } else if (SECRET_ENV.includes(name) && value.trim().length >= 8) {
       const secret = value.trim();
@@ -144,16 +233,24 @@ function secretsIn(env: NodeJS.ProcessEnv): Secret[] {
         // Any run of whitespace between the words still matches, including escaped forms.
         const words = secret.split(/\s+/).map(escapeRegExp);
         secrets.push({ pattern: new RegExp(words.join(MNEMONIC_SEPARATOR), 'gi'), replacement: '[redacted]' });
+        const derived = mnemonicKey(secret, env.EVM_ACCOUNT_INDEX);
+        if (derived) secrets.push(hexKeySecret(derived));
+      } else if (name === 'EVM_PRIVATE_KEY') {
+        secrets.push(hexKeySecret(secret));
       } else {
-        // Hex keys match in any case and with or without 0x.
-        const core = name === 'EVM_PRIVATE_KEY' ? secret.replace(/^0x/i, '') : secret;
-        secrets.push({ pattern: new RegExp(`(0x)?${escapeRegExp(core)}`, 'gi'), replacement: '[redacted]' });
+        const forms = new Set(partForms(secret).flatMap(escapedForms));
+        for (const form of forms) secrets.push({ pattern: new RegExp(escapeRegExp(form), 'gi'), replacement: '[redacted]' });
       }
     }
   }
   for (const { url, label } of chainsFileUrls()) secrets.push(...urlSecrets(url, label));
   // Longest pattern first, so a whole URL is replaced before a key inside it.
   return secrets.sort((a, b) => b.pattern.source.length - a.pattern.source.length);
+}
+
+/** An error's message with every configured secret removed, for a log line. */
+export function redactedMessage(error: unknown): string {
+  return redactSecrets(error instanceof Error ? error.message : String(error));
 }
 
 /**

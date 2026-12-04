@@ -34,8 +34,9 @@ export function isAnswerNotFailure(error: Error): boolean {
   for (let current: unknown = error; current instanceof Error && !seen.has(current); current = current.cause) {
     seen.add(current);
     if (defaultShouldThrow(current) || (current as { code?: unknown }).code === 3) return true;
-    // Transport errors quote the URL and request body, which may say "revert" for other reasons.
-    if (TRANSPORT_ERRORS.has(current.name)) continue;
+    // A transport error means the endpoint did not answer. Its text and its cause (a DNS or
+    // socket error) quote the URL, which may say "revert" for other reasons.
+    if (TRANSPORT_ERRORS.has(current.name)) return false;
     const { details, shortMessage } = current as { details?: string; shortMessage?: string };
     if (/revert/i.test(details ?? shortMessage ?? current.message)) return true;
   }
@@ -44,11 +45,17 @@ export function isAnswerNotFailure(error: Error): boolean {
 
 const TRANSPORT_ERRORS = new Set(['HttpRequestError', 'TimeoutError', 'WebSocketRequestError', 'SocketClosedError']);
 
-/** One endpoint is plain HTTP; several fail over in order, each retried before moving on. */
+/** Redirects are refused, so an endpoint cannot send the request somewhere the operator did not configure. */
+const endpointTransport = (endpoint: Endpoint) => http(endpoint.url, { fetchOptions: { redirect: 'error' } });
+
+/**
+ * One endpoint is plain HTTP. Several fail over in order: a failed endpoint moves straight to the
+ * next, and viem's retries then go round the list again.
+ */
 const httpTransport: TransportProvider = (endpoints) =>
   endpoints.length === 1
-    ? http(endpoints[0].url)
-    : fallback(endpoints.map(endpoint => http(endpoint.url)), { rank: false, shouldThrow: isAnswerNotFailure });
+    ? endpointTransport(endpoints[0])
+    : fallback(endpoints.map(endpointTransport), { rank: false, shouldThrow: isAnswerNotFailure });
 let transportProvider: TransportProvider = httpTransport;
 
 /** Replaces the transport for every client created after this call; no argument restores HTTP. */
@@ -64,7 +71,7 @@ export function getPublicClient(network = 'ethereum'): PublicClient {
   const chain = getChain(network);
   const endpoints = getEndpoints(chain.id);
   // Keyed by chain and endpoints, so "base" and "8453" share a client and a changed override does not reuse a stale one.
-  const cacheKey = `${chain.id} ${endpoints.map(endpoint => endpoint.url).join(' ')}`;
+  const cacheKey = JSON.stringify([chain.id, ...endpoints.map(endpoint => endpoint.url)]);
 
   const cached = clientCache.get(cacheKey);
   if (cached) {

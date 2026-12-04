@@ -10,6 +10,7 @@ import {
   type Account
 } from 'viem';
 import { getPublicClient, getWalletClient } from './clients.js';
+import { redactedMessage } from '../rpc.js';
 import { getChain } from '../chains.js';
 import { resolveAddress } from './ens.js';
 
@@ -363,7 +364,7 @@ export async function transferERC721(
       contract.read.symbol()
     ]);
   } catch (error) {
-    console.error('Error fetching NFT metadata:', error);
+    console.error(`Error fetching NFT metadata: ${redactedMessage(error)}`);
   }
   
   return {
