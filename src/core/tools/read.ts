@@ -5,14 +5,11 @@ import {
 } from 'viem';
 import { formatAbiItem } from 'viem/utils';
 import { positionalErrors, unnamed } from '../abi.js';
-import { getChain } from '../chains.js';
-import { EvmError, toEvmError, toolErrorData, type ToolErrorData } from '../errors.js';
+import { EvmError, toolErrorData, type ToolErrorData } from '../errors.js';
 import { findVerifiedContract, type SourceProvider } from '../explorers.js';
 import { onchainText, type ToolResult } from '../output.js';
-import { getEndpointLabels } from '../rpc.js';
-import { getPublicClient } from '../services/clients.js';
 import { defineTool, READ_ONLY } from '../tool.js';
-import { blockQuery } from './chains.js';
+import { maybe, pinBlock } from './pinned.js';
 import { contractAddress, describeAttempts, requireAnswer } from './source.js';
 
 export const MAX_CALLS = 50;
@@ -93,23 +90,9 @@ interface VerifiedAbi {
 
 const selectorOf = (item: AbiFunction) => toFunctionSelector(formatAbiItem(item));
 
-/**
- * A loupe call on a contract that may not be a Diamond. A revert or empty answer means it is not
- * one; an RPC failure is not an answer and is thrown, so it never reads as "no such function".
- */
-async function loupe<T>(call: () => Promise<T>, otherwise: T): Promise<T> {
-  try {
-    return await call();
-  } catch (error) {
-    const classified = toEvmError(error);
-    if (classified.code === 'RPC_UNAVAILABLE' || (classified.code === 'RPC_ERROR' && classified.retriable)) throw classified;
-    return otherwise;
-  }
-}
-
 /** The facet an EIP-2535 Diamond routes `selector` to, or undefined when `address` is not a Diamond or has none. */
 async function facetFor(client: PublicClient, address: Address, selector: Hex, blockNumber: bigint): Promise<Address | undefined> {
-  const facet = await loupe(() => client.readContract({ address, abi: loupeAbi, functionName: 'facetAddress', args: [selector], blockNumber }), zeroAddress);
+  const facet = (await maybe(() => client.readContract({ address, abi: loupeAbi, functionName: 'facetAddress', args: [selector], blockNumber }))) ?? zeroAddress;
   return facet === zeroAddress ? undefined : facet;
 }
 
@@ -156,7 +139,7 @@ async function viaDiamond(client: PublicClient, chainId: number, address: Addres
     if (!found && !gaps.unavailable) throw unverifiedFacet(address, facet, spec);
     return found;
   }
-  const all = await loupe(() => client.readContract({ address, abi: loupeAbi, functionName: 'facetAddresses', blockNumber }), [] as readonly Address[]);
+  const all = (await maybe(() => client.readContract({ address, abi: loupeAbi, functionName: 'facetAddresses', blockNumber }))) ?? [];
   if (all.length > MAX_FACETS) gaps.unavailable = true;
   const found = search(await verifiedAbis(chainId, all.slice(0, MAX_FACETS), gaps), spec);
   if (!found) return undefined;
@@ -422,25 +405,16 @@ export const readTool = defineTool({
       throw new EvmError('INVALID_INPUT', fn ? 'Pass function or calls, not both' : 'Nothing to read', 'Pass function (with args) for one read, or calls for several');
     }
     if (calls && args.length) throw new EvmError('INVALID_INPUT', 'args applies to function, not calls', 'Put each call\'s arguments in its own args');
-    const resolved = getChain(chain);
     const plans: CallPlan[] = (calls ?? [{ address: undefined, function: fn!, args }]).map(call => {
       const target = call.address ?? address;
       if (target === undefined) throw new EvmError('INVALID_INPUT', `No address for ${JSON.stringify(onchainText(call.function.slice(0, 80)))}`, 'Pass address, or an address in each call');
       return { address: target, function: call.function, args: call.args ?? [] };
     });
-    const client = getPublicClient(String(resolved.id));
-    const header = await client.getBlock(blockQuery(block));
-    const blockNumber = header.number!;
-    const { outcomes, sources } = await execute(client, resolved, plans, blockNumber, Boolean(calls));
-    const meta = {
-      chainId: resolved.id,
-      blockNumber: blockNumber.toString(),
-      blockHash: String(header.hash),
-      endpoints: getEndpointLabels(resolved.id),
-      ...(sources.length ? { sources } : {}),
-    };
+    const pinned = await pinBlock(chain, block);
+    const { outcomes, sources } = await execute(pinned.client, pinned.chain, plans, pinned.blockNumber, Boolean(calls));
+    const meta = pinned.meta(sources);
+    const { at } = pinned;
     const truncated = outcomes.some(({ outcome }) => outcome.ok && outcome.truncated) || undefined;
-    const at = `at block ${blockNumber.toLocaleString('en-US')} on ${resolved.name}`;
 
     if (!calls) {
       const [{ outcome, text }] = outcomes;

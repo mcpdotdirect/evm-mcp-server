@@ -1,0 +1,58 @@
+/**
+ * ENS on Ethereum mainnet, where names are registered. Names are onchain text: a primary name is
+ * shown only after it resolves back to the same address, and it is sanitized like any other.
+ */
+import { getAddress, isAddress, type Address, type PublicClient } from 'viem';
+import { normalize } from 'viem/ens';
+import { EvmError } from './errors.js';
+import { onchainText } from './output.js';
+import { getPublicClient } from './services/clients.js';
+
+export const ENS_CHAIN_ID = 1;
+
+/** The two ENS reads used here; a mainnet client by default, a stub in tests. */
+export type EnsClient = Pick<PublicClient, 'getEnsAddress' | 'getEnsName'>;
+const mainnet = (): EnsClient => getPublicClient(String(ENS_CHAIN_ID));
+
+/** What the caller passed: an address, or an ENS name still to resolve. */
+export type Target = { address: Address; name?: undefined } | { address?: undefined; name: string };
+
+/** Checks an address or ENS name without any network call, so bad input fails before any read. */
+export function parseTarget(input: string): Target {
+  const value = input.trim();
+  if (isAddress(value, { strict: false })) return { address: getAddress(value) };
+  const shown = JSON.stringify(onchainText(value.slice(0, 80)));
+  if (!value.includes('.')) throw new EvmError('INVALID_INPUT', `${shown} is not an address or an ENS name`, "Pass a 0x address or a name such as 'vitalik.eth'");
+  try {
+    return { name: normalize(value) };
+  } catch {
+    throw new EvmError('INVALID_INPUT', `${shown} is not a valid ENS name`, "Pass a name such as 'vitalik.eth'");
+  }
+}
+
+/**
+ * The address a normalized name resolves to, read on mainnet at `blockNumber` when the caller is
+ * already on mainnet and at mainnet's latest block otherwise.
+ */
+export async function resolveName(name: string, blockNumber?: bigint, client: EnsClient = mainnet()): Promise<Address> {
+  const address = await client.getEnsAddress({ name, blockNumber });
+  if (!address) throw new EvmError('NOT_FOUND', `${JSON.stringify(onchainText(name))} has no address on ENS`, 'Check the spelling, or pass the 0x address');
+  return address;
+}
+
+/**
+ * The address's primary ENS name, only if that name resolves back to the address; undefined when
+ * it has none, or a name that is not valid ENS or points elsewhere. Network failures throw.
+ */
+export async function primaryName(address: Address, blockNumber?: bigint, client: EnsClient = mainnet()): Promise<string | undefined> {
+  const name = await client.getEnsName({ address, blockNumber });
+  if (!name) return undefined;
+  let normalized: string;
+  try {
+    normalized = normalize(name);
+  } catch {
+    return undefined;
+  }
+  const forward = await client.getEnsAddress({ name: normalized, blockNumber });
+  return forward && getAddress(forward) === getAddress(address) ? onchainText(name) : undefined;
+}

@@ -35,10 +35,10 @@ The MCP EVM Server leverages the Model Context Protocol to provide blockchain se
 - Reading smart contracts with **automatic ABI fetching** from block explorers
 - Querying token metadata and balances
 - Chain-specific services across 60+ EVM networks (34 mainnets + 26 testnets)
-- **ENS name resolution** for all address parameters (use human-readable names like 'vitalik.eth' instead of addresses)
+- **ENS names** both ways through `inspect`, and as addresses in the v2 tools
 - **AI-friendly prompts** that guide agents through complex workflows
 
-All services are exposed through a consistent interface of MCP tools, resources, and prompts, making it easy for AI agents to discover and use blockchain functionality. **Every tool that accepts Ethereum addresses also supports ENS names**, automatically resolving them to addresses behind the scenes. The server includes intelligent ABI fetching, eliminating the need to know contract ABIs in advance.
+All services are exposed through a consistent interface of MCP tools, resources, and prompts, making it easy for AI agents to discover and use blockchain functionality. The v2 tools that accept addresses, and `inspect`, also take ENS names. The server includes intelligent ABI fetching, eliminating the need to know contract ABIs in advance.
 
 ## ✨ Features
 
@@ -414,24 +414,12 @@ console.log(result);
 // }
 ```
 
-### Example: Resolving an ENS Name
+### Example: Inspecting an address
 
 ```javascript
-// Example of using the MCP client to resolve an ENS name to an address
-const mcp = new McpClient("http://localhost:3000");
-
-const result = await mcp.invokeTool("resolve-ens", {
-  ensName: "vitalik.eth",
-  network: "ethereum",
-});
-
-console.log(result);
-// {
-//   ensName: "vitalik.eth",
-//   normalizedName: "vitalik.eth",
-//   resolvedAddress: "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045",
-//   network: "ethereum"
-// }
+const result = await client.callTool({ name: "inspect", arguments: { chain: "ethereum", target: "vitalik.eth" } });
+// result.content[0].text: "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 on Ethereum is a wallet. \"vitalik.eth\" resolves to it on ENS. Read at block ..."
+// result.structuredContent: { address, kind: "wallet", ens: "vitalik.eth", meta: { chainId, blockNumber, blockHash, endpoints } }
 ```
 
 ### Example: Batch reads at one block
@@ -457,7 +445,7 @@ const result = await client.callTool({
 
 ### Tools
 
-The server provides 13 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-design.md`). The v2 tools that accept addresses also take ENS names; `read` and `source` take 0x addresses.
+The server provides 13 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-design.md`). The v2 tools that accept addresses also take ENS names, and so does `inspect`; `read`, `source` and `token` take 0x addresses.
 
 #### Chains
 
@@ -474,14 +462,14 @@ The server provides 13 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-
 
 Text from contracts and explorers (returned strings, revert reasons, contract names, file paths) is sanitized, and source code shows invisible characters such as bidi overrides as `[U+202E]` code points.
 
-`chains`, `read` and `source` answer in the 3.0 format: the text is a short summary, and `structuredContent` carries the data plus a `meta` object (chain id, block number and hash, endpoint labels). Amounts are `{raw, decimals, formatted}`, and an error carries `{code, message, next, retriable}`.
+`chains`, `inspect`, `read`, `source` and `token` answer in the 3.0 format: the text is a short summary, and `structuredContent` carries the data plus a `meta` object (chain id, block number and hash, endpoint labels). Amounts are `{raw, decimals, formatted}`, and an error carries `{code, message, next, retriable}`.
 
-#### ENS Services
+#### Addresses and tokens
 
-| Tool Name            | Description                        | Key Parameters       |
-| -------------------- | ---------------------------------- | -------------------- |
-| `resolve_ens_name`   | Resolve ENS name to address        | `ensName`, `network` |
-| `lookup_ens_address` | Reverse lookup address to ENS name | `address`, `network` |
+| Tool Name | Description | Key Parameters |
+| --------- | ----------- | -------------- |
+| `inspect` | What an address is: a wallet, a contract, or a wallet delegated to code (EIP-7702). For a contract, its proxy kind and implementation (ERC-1967, beacon, ERC-1167, Diamond facets) and whether it is verified. Also ENS both ways: the address's primary name (only when it resolves back), or the address a name resolves to | `chain`, `target` (address or ENS name), `block` |
+| `token`   | An ERC-20 token's name, symbol, decimals and total supply at one block, and whether it is verified. Accepts tokens that return name and symbol as bytes32 | `chain`, `address`, `block` |
 
 #### Block & Transaction Information
 
@@ -560,7 +548,8 @@ mcp-evm-server/
 │   └── core/                   # Plain functions, no MCP imports
 │       ├── chains.ts           # Chain definitions and utilities
 │       ├── explorers.ts        # Verified source from Etherscan, Sourcify and Blockscout
-│       ├── tools/              # 3.0 tools: chains, read, source
+│       ├── ens.ts              # ENS both ways on Ethereum mainnet
+│       ├── tools/              # 3.0 tools: chains, inspect, read, source, token
 │       └── services/           # Blockchain services (balances, tokens, contracts, ...)
 ├── package.json
 ├── tsconfig.json

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { BlockNotFoundError, ContractFunctionRevertedError, encodeErrorResult, HttpRequestError, parseAbi, RpcRequestError } from "viem";
+import { BlockNotFoundError, ContractFunctionRevertedError, createPublicClient, custom, encodeErrorResult, erc20Abi, HttpRequestError, parseAbi, RpcRequestError } from "viem";
+import { base } from "viem/chains";
 import { EvmError, toEvmError, toolErrorData } from "../src/core/errors.js";
 import { amount, MAX_ONCHAIN_TEXT, onchainText, paginate, parseAmount, tokenLabel } from "../src/core/output.js";
 
@@ -109,5 +110,23 @@ describe("errors", () => {
     expect(toEvmError(error)).toBe(error);
     expect(error.message).toBe("Bad thing. Do the other thing");
     expect(toolErrorData(error)).toEqual({ code: "INVALID_INPUT", message: "Bad thing", next: "Do the other thing", retriable: false });
+  });
+});
+
+describe("JSON-RPC -32603 on eth_call", () => {
+  const failing = (message: string, data?: string) => createPublicClient({
+    chain: base,
+    transport: custom({ async request() { throw new RpcRequestError({ body: {}, error: { code: -32603, message, data }, url: "http://127.0.0.1" }); } }, { retryCount: 0 }),
+  });
+  const call = (client: ReturnType<typeof failing>) => client.readContract({ address: "0x1111111111111111111111111111111111111111", abi: erc20Abi, functionName: "decimals" }).catch(toEvmError);
+
+  test("without revert data or a revert message, it is the node failing, and retriable", async () => {
+    expect(await call(failing("upstream unavailable"))).toMatchObject({ code: "RPC_ERROR", retriable: true });
+  });
+
+  test("with a revert message or revert data, it stays a revert", async () => {
+    expect(await call(failing("execution reverted: paused"))).toMatchObject({ code: "CONTRACT_REVERTED" });
+    const data = encodeErrorResult({ abi: parseAbi(["error Paused()"]), errorName: "Paused" });
+    expect(await call(failing("VM Exception", data))).toMatchObject({ code: "CONTRACT_REVERTED" });
   });
 });

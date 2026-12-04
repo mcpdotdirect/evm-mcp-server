@@ -3,26 +3,48 @@
  * recorded output from the recorded RPC responses, using every recorded call. Record new cases
  * with scripts/record-fixture.ts.
  */
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { setTransportProvider } from "../src/core/services/clients.js";
 import { connectToolsClient, resultText } from "./helpers.js";
 import { takeBlockedHosts } from "./setup.js";
-import { loadToolFixtures, recordingProvider, replayProvider, RPC_URL_PLACEHOLDER } from "./support/fixtures.js";
+import { setExplorerFetch } from "../src/core/explorers.js";
+import { loadToolFixtures, recordingProvider, replayFetch, replayProvider, RPC_URL_PLACEHOLDER } from "./support/fixtures.js";
 
-afterAll(() => setTransportProvider());
+// Fixtures were recorded without an Etherscan key; a key in the test environment would change the explorer order.
+const etherscanKey = process.env.ETHERSCAN_API_KEY;
+beforeAll(() => {
+  delete process.env.ETHERSCAN_API_KEY;
+});
+
+afterAll(() => {
+  setTransportProvider();
+  setExplorerFetch();
+  if (etherscanKey !== undefined) process.env.ETHERSCAN_API_KEY = etherscanKey;
+});
 
 describe("recorded tool fixtures", () => {
   for (const { file, fixture } of loadToolFixtures()) {
     test(`${file}: ${fixture.description}`, async () => {
       const replay = replayProvider(fixture.calls);
       setTransportProvider(replay.provider);
+      const explorer = replayFetch(fixture.fetches);
+      setExplorerFetch(explorer.fetch);
       const client = await connectToolsClient();
       const result = await client.callTool({ name: fixture.tool, arguments: fixture.args });
       expect(resultText(result)).toBe(fixture.output.text);
       expect(Boolean(result.isError)).toBe(fixture.output.isError);
       if (fixture.output.structuredContent !== undefined) expect(result.structuredContent).toEqual(fixture.output.structuredContent);
       expect(replay.unused()).toEqual([]);
+      expect(explorer.unused()).toEqual([]);
     });
+  }
+});
+
+test("no fixture carries an API key or an endpoint URL", () => {
+  for (const { file, fixture } of loadToolFixtures()) {
+    const text = JSON.stringify(fixture);
+    expect({ file, apikey: /apikey=/i.test(text) }).toEqual({ file, apikey: false });
+    for (const { url } of fixture.fetches ?? []) expect(new URL(url).search).not.toMatch(/key|token|secret/i);
   }
 });
 

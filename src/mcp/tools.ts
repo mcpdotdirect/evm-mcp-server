@@ -2,12 +2,13 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import * as services from "../core/services/index.js";
 import { type Address, type Hash } from 'viem';
-import { normalize } from 'viem/ens';
 import { withRedaction } from "./redaction.js";
 import { registerCoreTool } from "./register.js";
 import { chainsTool } from "../core/tools/chains.js";
+import { inspectTool } from "../core/tools/inspect.js";
 import { readTool } from "../core/tools/read.js";
 import { sourceTool } from "../core/tools/source.js";
+import { tokenTool } from "../core/tools/token.js";
 
 /**
  * Registers every tool. Tools moved to the 3.0 contract live in src/core/tools and are
@@ -24,98 +25,8 @@ export function registerEVMTools(mcpServer: McpServer) {
   registerCoreTool(server, chainsTool);
   registerCoreTool(server, readTool);
   registerCoreTool(server, sourceTool);
-
-  // ============================================================================
-  // ENS TOOLS (Read-only)
-  // ============================================================================
-
-  server.registerTool(
-    "resolve_ens_name",
-    {
-      description: "Resolve an ENS name to an Ethereum address",
-      inputSchema: z.object({
-        ensName: z.string().describe("ENS name to resolve (e.g., 'vitalik.eth')"),
-        network: z.string().optional().describe("Network name or chain ID. ENS resolution works best on Ethereum mainnet. Defaults to Ethereum mainnet.")
-      }),
-      annotations: {
-        title: "Resolve ENS Name",
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true
-      }
-    },
-    async ({ ensName, network = "ethereum" }) => {
-      try {
-        if (!ensName.includes('.')) {
-          return {
-            content: [{ type: "text", text: `Error: "${ensName}" is not a valid ENS name. ENS names must contain a dot (e.g., 'name.eth').` }],
-            isError: true
-          };
-        }
-        const normalizedEns = normalize(ensName);
-        const address = await services.resolveAddress(ensName, network);
-
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              ensName,
-              normalizedName: normalizedEns,
-              resolvedAddress: address,
-              network
-            }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error resolving ENS name: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
-
-  server.registerTool(
-    "lookup_ens_address",
-    {
-      description: "Lookup the ENS name for an Ethereum address (reverse resolution)",
-      inputSchema: z.object({
-        address: z.string().describe("Ethereum address to lookup"),
-        network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      }),
-      annotations: {
-        title: "Lookup ENS Address",
-        readOnlyHint: true,
-        destructiveHint: false,
-        idempotentHint: true,
-        openWorldHint: true
-      }
-    },
-    async ({ address, network = "ethereum" }) => {
-      try {
-        const client = await services.getPublicClient(network);
-        const ensName = await client.getEnsName({
-          address: address as Address
-        });
-        return {
-          content: [{
-            type: "text",
-            text: JSON.stringify({
-              address,
-              ensName: ensName || "No ENS name found",
-              network
-            }, null, 2)
-          }]
-        };
-      } catch (error) {
-        return {
-          content: [{ type: "text", text: `Error looking up ENS name: ${error instanceof Error ? error.message : String(error)}` }],
-          isError: true
-        };
-      }
-    }
-  );
+  registerCoreTool(server, inspectTool);
+  registerCoreTool(server, tokenTool);
 
   // ============================================================================
   // BALANCE TOOLS (Read-only)
