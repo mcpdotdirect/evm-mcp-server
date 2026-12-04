@@ -1,0 +1,114 @@
+<!doctype html>
+<!--
+  Source for docs/readme/banner.png (the README banner, also the GitHub social preview).
+  Design canvas is 1280x640; rendered to PNG at 2x with Playwright headless Chromium.
+  Regenerate with docs/readme/src/render.mjs. No external assets, system fonts only.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      :root {
+        --bg: #0a0c10;
+        --ink: #e9eef4;
+        --dim: #8b949e;
+        --faint: #6e7681;
+        --accent: #3fb950;
+        --line: rgba(255, 255, 255, 0.06);
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1280px; height: 640px; }
+      body {
+        background: var(--bg);
+        color: var(--ink);
+        font-family: -apple-system, "SF Pro Display", "Segoe UI", system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        overflow: hidden;
+        position: relative;
+      }
+      /* Faint technical grid, very low contrast: structure, not glow. */
+      .grid {
+        position: absolute;
+        inset: 0;
+        background-image:
+          linear-gradient(var(--line) 1px, transparent 1px),
+          linear-gradient(90deg, var(--line) 1px, transparent 1px);
+        background-size: 48px 48px;
+        mask-image: linear-gradient(105deg, #000 0%, #000 42%, transparent 78%);
+        -webkit-mask-image: linear-gradient(105deg, #000 0%, #000 42%, transparent 78%);
+      }
+      .wrap {
+        position: absolute;
+        inset: 0;
+        padding: 96px 104px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+      }
+      .kicker {
+        font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+        font-size: 18px;
+        letter-spacing: 0.34em;
+        text-transform: uppercase;
+        color: var(--faint);
+        margin-bottom: 30px;
+      }
+      .title-row { display: flex; align-items: center; gap: 28px; }
+      .bar {
+        width: 8px;
+        height: 104px;
+        background: var(--accent);
+        border-radius: 4px;
+        flex: none;
+      }
+      h1 {
+        font-size: 96px;
+        line-height: 0.98;
+        font-weight: 700;
+        letter-spacing: -0.028em;
+        color: var(--ink);
+      }
+      .tagline {
+        margin-top: 34px;
+        font-size: 33px;
+        line-height: 1.32;
+        font-weight: 400;
+        color: #adbac7;
+        letter-spacing: -0.006em;
+        max-width: 900px;
+        text-wrap: balance;
+      }
+      .tagline b { color: var(--ink); font-weight: 600; }
+      .rule {
+        margin: 44px 0 26px;
+        width: 132px;
+        height: 2px;
+        background: var(--line);
+        border: 0;
+      }
+      .foot {
+        font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+        font-size: 21px;
+        color: var(--dim);
+        letter-spacing: 0.01em;
+      }
+      .foot .prompt { color: var(--accent); margin-right: 12px; }
+    </style>
+  </head>
+  <body>
+    <div class="grid"></div>
+    <div class="wrap">
+      <div class="kicker">Model Context Protocol Server</div>
+      <div class="title-row">
+        <div class="bar"></div>
+        <h1>EVM MCP Server</h1>
+      </div>
+      <p class="tagline">
+        Reads hundreds of EVM chains and prepares transactions.
+        <b>It never signs.</b>
+      </p>
+      <hr class="rule" />
+      <div class="foot"><span class="prompt">$</span>npx @mcpdotdirect/evm-mcp-server</div>
+    </div>
+  </body>
+</html>
