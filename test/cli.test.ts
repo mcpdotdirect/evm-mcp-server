@@ -66,6 +66,21 @@ describe("packaged CLI", () => {
     expect(stderr).toContain("is not a loopback address");
   }, 30_000);
 
+  test("exits 1 with its next step and no secret when an RPC override is broken", async () => {
+    const child = Bun.spawn(["node", "bin/cli.js"], {
+      env: { PATH: process.env.PATH ?? "", EVM_RPC_8453: "ftp://user:HiddenPass99@rpc.example" },
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    expect(code).toBe(1);
+    expect(stdout).toBe("");
+    expect(stderr).toContain("Failed to start: EVM_RPC_8453#1");
+    expect(stderr).toContain("Set EVM_RPC_8453 to one or more comma-separated http(s) URLs");
+    expect(stderr).not.toContain("HiddenPass99");
+  }, 30_000);
+
   for (const era of ["modern", "legacy"] as const) {
     test(`a stdio client on the ${era} protocol gets tools, resources and prompts`, async () => {
       const client = new Client(

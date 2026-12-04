@@ -19,6 +19,8 @@ A comprehensive Model Context Protocol (MCP) server that provides blockchain ser
   - [Environment Variables](#environment-variables)
   - [Server Configuration](#server-configuration)
 - [Usage](#usage)
+  - [From a shell: evm-cli](#from-a-shell-evm-cli)
+  - [As a library: ./core](#as-a-library-core)
 - [API Reference](#api-reference)
   - [Tools](#tools)
   - [Resources](#resources)
@@ -390,6 +392,32 @@ const result = await client.callTool({
 // result.structuredContent: { results: [{ address, function, args, ok: true, value: "USDC" }, ...], meta: { chainId, blockNumber, blockHash, endpoints, sources } }
 ```
 
+### From a shell: evm-cli
+
+The package ships a second binary, `evm-cli`, which runs the same tools without an MCP client, for agents that have a shell and for scripts. It reads the same environment variables as the server.
+
+```bash
+npx -p @mcpdotdirect/evm-mcp-server evm-cli tools
+npx -p @mcpdotdirect/evm-mcp-server evm-cli chains --query base
+npx -p @mcpdotdirect/evm-mcp-server evm-cli read --chain base \
+  --address 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 \
+  --function "balanceOf(address) view returns (uint256)" \
+  --args 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045
+```
+
+`evm-cli <tool> --help` lists a tool's parameters. A parameter is passed as `--name value`, or `--name=value` for a value that starts with `--`. An array parameter takes its flag once per item, or once with a JSON array of every item, so a single array argument to `read` is `--args '[["0xa","0xb"]]'`. The summary goes to stdout, or the whole result as JSON with `--json`, and errors go to stderr. The exit code is 0 for an answer, 1 when the tool returns an error, and 2 when the command line is wrong. Answers and errors are redacted as the server's are.
+
+### As a library: ./core
+
+`@mcpdotdirect/evm-mcp-server/core` exports every tool as a plain definition (name, Zod input schema, hints and a `run` function), with TypeScript types. `callTool` checks the input against the schema, runs the tool and redacts configured secrets from the answer, and throws an `EvmError` with a `code`, the `next` step and whether a retry may help. The package exports only `.` (the stdio server) and `./core`; files under `build/` are no longer importable by path.
+
+```typescript
+import { callTool, tools } from "@mcpdotdirect/evm-mcp-server/core";
+
+const result = await callTool("balances", { chain: "base", owner: "vitalik.eth" });
+console.log(result.summary, result.data);
+```
+
 ## 📚 API Reference
 
 ### Tools
@@ -450,6 +478,7 @@ The server exposes one MCP resource, for clients that let a person browse refere
 mcp-evm-server/
 ├── src/
 │   ├── index.ts                # Stdio entry point
+│   ├── cli/main.ts             # evm-cli: the tools from a shell
 │   ├── mcp/                    # MCP layer: registers core functions as tools
 │   │   ├── server.ts           # createServer(): one server with every tool, resource and prompt
 │   │   ├── protocol.ts         # Server name, version and protocol revisions
@@ -461,10 +490,12 @@ mcp-evm-server/
 │   │   ├── resources.ts        # MCP resources
 │   │   └── prompts.ts          # MCP prompts
 │   └── core/                   # Plain functions, no MCP imports
+│       ├── index.ts            # The ./core export: tools and callTool
+│       ├── redact.ts           # Secret redaction for results and errors
 │       ├── chains.ts           # Chain definitions and utilities
 │       ├── explorers.ts        # Verified source from Etherscan, Sourcify and Blockscout
 │       ├── ens.ts              # ENS both ways on Ethereum mainnet
-│       ├── tools/              # 3.0 tools: chains, inspect, token, balances, read, source
+│       ├── tools/              # 3.0 tools: chains, inspect, token, balances, explain_tx, read, source, prepare
 │       └── services/clients.ts # viem clients per chain, over the configured endpoints
 ├── package.json
 ├── tsconfig.json
