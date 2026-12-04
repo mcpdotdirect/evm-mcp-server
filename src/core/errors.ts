@@ -48,7 +48,7 @@ const UNAVAILABLE = new Set(["HttpRequestError", "TimeoutError", "WebSocketReque
 const REVERTED = new Set(["ContractFunctionRevertedError", "ExecutionRevertedError", "RawContractError"]);
 const NOT_FOUND = new Set(["BlockNotFoundError", "TransactionNotFoundError", "TransactionReceiptNotFoundError"]);
 const NO_DATA = new Set(["ContractFunctionZeroDataError", "AbiDecodingZeroDataError", "AbiDecodingDataSizeTooSmallError", "PositionOutOfBoundsError"]);
-const INVALID = new Set(["InvalidAddressError", "AbiFunctionNotFoundError", "AbiEncodingLengthMismatchError", "InvalidAbiEncodingTypeError", "IntegerOutOfRangeError", "InvalidBytesLengthError", "BytesSizeMismatchError", "AbiEncodingArrayLengthMismatchError", "ZodError"]);
+const INVALID = new Set(["InvalidAddressError", "AbiFunctionNotFoundError", "AbiEncodingLengthMismatchError", "InvalidAbiEncodingTypeError", "IntegerOutOfRangeError", "InvalidBytesLengthError", "BytesSizeMismatchError", "AbiEncodingBytesSizeMismatchError", "AbiEncodingArrayLengthMismatchError", "ZodError"]);
 
 function names(error: unknown): string[] {
   const found: string[] = [];
@@ -99,7 +99,8 @@ function revertData(error: unknown): Hex | undefined {
     seen.add(current);
     const { data } = current as { data?: unknown };
     if (typeof data === "string" && /^0x[0-9a-f]*$/i.test(data) && data.length > 2) return data as Hex;
-    if (data && typeof data === "object" && typeof (data as { data?: unknown }).data === "string") return (data as { data: Hex }).data;
+    const nested = data && typeof data === "object" ? (data as { data?: unknown }).data : undefined;
+    if (typeof nested === "string" && /^0x[0-9a-f]*$/i.test(nested) && nested.length > 2) return nested as Hex;
   }
   return undefined;
 }

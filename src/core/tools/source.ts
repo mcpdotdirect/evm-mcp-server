@@ -63,8 +63,9 @@ export function visibleSource(content: string): string {
 }
 
 // Characters that look like a space or like nothing in a signed string: spaces other than U+0020,
-// Hangul and Braille fillers, and variation selectors.
-const BLANK = /[\p{Zs}\u115F\u1160\u2800\u3164\uFFA0\uFE00-\uFE0F\r]/gu;
+// every default-ignorable code point (variation selectors, fillers, invisible operators) and the
+// Braille blank.
+const BLANK = /[\p{Zs}\p{Default_Ignorable_Code_Point}\u2800\r]/gu;
 
 /**
  * Text exactly as encoded, for a string a person signs: every hidden character, carriage return

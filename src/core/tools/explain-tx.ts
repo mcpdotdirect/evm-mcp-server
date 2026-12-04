@@ -4,13 +4,13 @@ import {
   type Abi, type AbiFunction, type Address, type Hex, type Log, type Transaction, type TransactionReceipt,
 } from 'viem';
 import { getChain } from '../chains.js';
-import { findVerifiedContract, type SourceProvider } from '../explorers.js';
+import { verifiedFunctions, type SourceProvider } from '../explorers.js';
 import { getPublicClient } from '../services/clients.js';
 import { decodedRevert, EvmError, toEvmError } from '../errors.js';
 import { amount, grouped, onchainText, tokenLabel, type Amount, type ToolResult } from '../output.js';
 import { defineTool, READ_ONLY } from '../tool.js';
 import { pinBlock, readEach, type Pinned } from './pinned.js';
-import { jsonValue, type Cut } from './read.js';
+import { fields, jsonValue, type Cut } from './read.js';
 
 /** Token movements and approvals shown; the rest are counted and `truncated` is set. */
 export const MAX_EVENTS = 50;
@@ -157,25 +157,12 @@ interface Called {
 /** The function a transaction called, decoded with the verified ABI of the target or its implementations. */
 async function calledFunction(chainId: number, to: Address, data: Hex, cut: Cut): Promise<Called> {
   const selector = data.slice(0, 10) as Hex;
-  const target = await findVerifiedContract(chainId, to);
-  const lookups = [target, ...await Promise.all((target.contract?.implementations ?? []).slice(0, 3).map(address => findVerifiedContract(chainId, address)))];
-  const explorerUnavailable = lookups.some(({ attempts }) => attempts.some(attempt => attempt.outcome === 'unavailable'));
-  for (const { contract } of lookups) {
-    if (!contract) continue;
+  const { matches, explorerUnavailable } = await verifiedFunctions(chainId, to, selector);
+  for (const { item, abi, provider } of matches) {
     try {
-      const item = contract.abi.find((entry): entry is AbiFunction => entry.type === 'function' && toFunctionSelector(entry) === selector);
-      if (!item) continue;
       const { args = [] } = decodeFunctionData({ abi: [item], data });
       const signature = `${item.name}(${item.inputs.map(param => param.type).join(',')})`;
-      const named = item.inputs.every(param => param.name);
-      const values = item.inputs.map((param, index) => jsonValue(param, args[index], cut));
-      return {
-        function: onchainText(signature),
-        selector,
-        args: named ? Object.fromEntries(item.inputs.map((param, index) => [onchainText(param.name), values[index]])) : values,
-        abi: contract.abi,
-        source: contract.provider,
-      };
+      return { function: onchainText(signature), selector, args: fields(item.inputs, args, cut), abi, source: provider };
     } catch {
       // The calldata does not decode against the verified inputs; try the next ABI.
     }

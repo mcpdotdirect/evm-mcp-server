@@ -3,8 +3,8 @@ import { EvmError } from './errors.js';
 import { onchainText } from './output.js';
 
 /**
- * A 0x address from input, checksummed. All-lowercase and all-uppercase hex are accepted as is;
- * mixed case must match its EIP-55 checksum, so a mistyped character is caught rather than read
+ * A 0x address from input, checksummed. All-lowercase hex is accepted as is; any other case must
+ * match its EIP-55 checksum, so a mistyped character is caught rather than read
  * as a different address. `role` names it in the error, such as 'a contract address'.
  */
 export function checkedAddress(value: string, role = 'an address'): Address {

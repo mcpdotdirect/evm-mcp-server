@@ -5,7 +5,7 @@
  * strings) is written by whoever deployed the contract, so it passes through `onchainText`
  * before it reaches either.
  */
-import { formatUnits, getAddress, parseUnits, type Address } from 'viem';
+import { formatUnits, getAddress, maxUint256, parseUnits, type Address } from 'viem';
 import { EvmError } from './errors.js';
 
 /** Where an answer came from: the chain, the block it was read at, the endpoints and any other source. */
@@ -61,7 +61,11 @@ export function parseAmount(value: string, decimals: number): bigint {
       'Pass the amount as a string of digits with an optional fraction, such as "1.5"'
     );
   }
-  return parseUnits(trimmed, decimals);
+  const raw = parseUnits(trimmed, decimals);
+  if (raw > maxUint256) {
+    throw new EvmError('INVALID_INPUT', `Amount ${JSON.stringify(value.slice(0, 64))} is more than a transaction can carry`, 'Pass a smaller amount');
+  }
+  return raw;
 }
 
 export const MAX_ONCHAIN_TEXT = 256;

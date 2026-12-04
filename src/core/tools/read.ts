@@ -271,10 +271,14 @@ export function jsonValue(param: AbiParameter, value: unknown, cut: Cut = { trun
   return value;
 }
 
-/** Several values as an object when every one is named, or else an array. */
-function fields(params: readonly AbiParameter[], values: readonly unknown[], cut: Cut, text: TextView = asOnchainText): unknown {
+/**
+ * Several values as an object when every one has its own name, or else an array, so a repeated
+ * name can never hide a value.
+ */
+export function fields(params: readonly AbiParameter[], values: readonly unknown[], cut: Cut, text: TextView = asOnchainText): unknown {
   const converted = params.map((param, index) => jsonValue(param, values[index], cut, text));
-  if (params.length > 0 && params.every(param => param.name)) return Object.fromEntries(params.map((param, index) => [onchainText(param.name), converted[index]]));
+  const names = params.map(param => (param.name ? onchainText(param.name) : ''));
+  if (params.length > 0 && names.every(Boolean) && new Set(names).size === names.length) return Object.fromEntries(names.map((name, index) => [name, converted[index]]));
   return converted;
 }
 

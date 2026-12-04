@@ -39,6 +39,8 @@ export interface FakeChain {
   /** Makes a call to Multicall3 revert as a whole, as an out-of-gas batch would. */
   failMulticall?: boolean;
   blockNumber?: bigint;
+  /** The chain id eth_chainId reports, for an endpoint serving another chain than the one asked for. */
+  chainId?: number;
   /** eth_getTransactionByHash and eth_getTransactionReceipt answers by lower-case hash, as JSON-RPC objects; a missing hash is null. */
   transactions?: Record<string, { tx: Record<string, unknown>; receipt?: Record<string, unknown> }>;
 }
@@ -66,12 +68,17 @@ export function fakeChain(chain: FakeChain): string[] {
     } catch (error) {
       throw revert(error instanceof Revert ? error.data : "0x");
     }
-    return encodeFunctionResult({ abi: contract.abi, functionName, result } as never);
+    try {
+      return encodeFunctionResult({ abi: contract.abi, functionName, result } as never);
+    } catch {
+      // A function the handler has no answer for reverts, as a contract without it would.
+      throw revert();
+    }
   };
   setTransportProvider((_endpoints, chainId) => custom({
     async request({ method, params }) {
       const args = params as unknown[];
-      if (method === "eth_chainId") return `0x${chainId.toString(16)}`;
+      if (method === "eth_chainId") return `0x${(chain.chainId ?? chainId).toString(16)}`;
       if (method === "eth_getBlockByNumber" || method === "eth_getBlockByHash") {
         return { ...BLOCK, ...(chain.blockNumber === undefined ? {} : { number: `0x${chain.blockNumber.toString(16)}` }) };
       }

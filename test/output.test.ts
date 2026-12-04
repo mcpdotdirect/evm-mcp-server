@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { BlockNotFoundError, ContractFunctionRevertedError, createPublicClient, custom, encodeErrorResult, erc20Abi, HttpRequestError, parseAbi, RpcRequestError } from "viem";
 import { base } from "viem/chains";
-import { EvmError, toEvmError, toolErrorData } from "../src/core/errors.js";
+import { decodedRevert, EvmError, toEvmError, toolErrorData } from "../src/core/errors.js";
 import { amount, MAX_ONCHAIN_TEXT, onchainText, paginate, parseAmount, tokenLabel } from "../src/core/output.js";
 
 const ch = (...codes: number[]) => String.fromCodePoint(...codes);
@@ -125,5 +125,15 @@ describe("JSON-RPC -32603 on eth_call", () => {
     expect(await call(failing("execution reverted: paused"))).toMatchObject({ code: "CONTRACT_REVERTED" });
     const data = encodeErrorResult({ abi: parseAbi(["error Paused()"]), errorName: "Paused" });
     expect(await call(failing("VM Exception", data))).toMatchObject({ code: "CONTRACT_REVERTED" });
+  });
+});
+
+describe("revert data", () => {
+  test("empty or malformed data nested in an error is no reason at all", () => {
+    for (const data of ["0x", "not hex", 42]) {
+      expect(decodedRevert(Object.assign(new Error("reverted"), { data: { data } }))).toBeUndefined();
+    }
+    const reason = encodeErrorResult({ abi: parseAbi(["error Error(string)"]), errorName: "Error", args: ["paused"] });
+    expect(decodedRevert(Object.assign(new Error("reverted"), { data: { data: reason } }))).toBe('"paused"');
   });
 });

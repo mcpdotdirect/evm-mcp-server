@@ -7,10 +7,11 @@ import { formatAbiItem } from 'viem/utils';
 import { checkedAddress } from '../address.js';
 import { parseTarget, partyText, resolveParty, type Party } from '../ens.js';
 import { decodedRevert, EvmError, toEvmError } from '../errors.js';
+import { verifiedFunctions } from '../explorers.js';
 import { amount, grouped, onchainText, parseAmount, tokenLabel, type ToolResult } from '../output.js';
 import { defineTool, READ_ONLY } from '../tool.js';
 import { pinBlock, readEach, type Pinned } from './pinned.js';
-import { coerce, jsonValue, parseFunction, type Cut, type TextView } from './read.js';
+import { coerce, jsonValue, MAX_OUTPUT_BYTES, MAX_OUTPUT_ITEMS, parseFunction, type Cut, type TextView } from './read.js';
 import { contractAddress, visibleText } from './source.js';
 
 const input = z.object({
@@ -46,8 +47,14 @@ interface Plan {
   /** The ABI to decode a revert with. */
   abi: Abi;
   details: Record<string, unknown>;
-  /** Whether an argument was cut in the summary and details; the calldata is always whole. */
-  truncated?: boolean;
+}
+
+function raised(spender: unknown, added: unknown): string {
+  return `This call raises the allowance of ${spender}${(added as bigint) >= UNLIMITED ? ' by an unlimited amount' : ''}, letting it move more of the sender's tokens.`;
+}
+
+function batch(): string {
+  return 'This call runs several calls in one, which are not decoded here; check what each one does before signing.';
 }
 
 /**
@@ -61,30 +68,70 @@ const OWN_KIND_SIGNATURES: Record<string, Input['kind']> = {
 const FLAGGED_SIGNATURES: Record<string, (args: readonly unknown[]) => string | undefined> = {
   'setApprovalForAll(address,bool)': ([operator, approved]) => (approved
     ? `This call approves ${operator} for every token of this contract the sender holds, now and later, until it is revoked.` : undefined),
-  'increaseAllowance(address,uint256)': ([spender, added]) => (
-    `This call raises the allowance of ${spender}${(added as bigint) >= UNLIMITED ? ' by an unlimited amount' : ''}, letting it move more of the sender's tokens.`),
+  'increaseAllowance(address,uint256)': ([spender, added]) => raised(spender, added),
+  'increaseApproval(address,uint256)': ([spender, added]) => raised(spender, added),
   'transferFrom(address,address,uint256)': ([from, to]) => `This call moves tokens from ${from} to ${to}.`,
   'permit(address,address,uint256,uint256,uint8,bytes32,bytes32)': ([, spender]) => `This call submits a signed permit that lets ${spender} spend the owner's tokens.`,
+  'permit(address,address,uint256,uint256,bytes)': ([, spender]) => `This call submits a signed permit that lets ${spender} spend the owner's tokens.`,
   'permit(address,address,uint256,uint256,bool,uint8,bytes32,bytes32)': ([, spender, , , allowed]) => (allowed
     ? `This call submits a signed permit that lets ${spender} spend all of the holder's tokens.` : undefined),
+  'permit(address,uint256,uint256,bytes)': ([spender, id]) => `This call submits a signed permit that lets ${spender} move NFT ${id}.`,
   // Permit2: allowances it holds, signed permits for them, and transfers it makes against them.
   'approve(address,address,uint160,uint48)': ([token, spender]) => `This call sets a Permit2 allowance letting ${spender} move the sender's ${token}.`,
   'permit(address,((address,uint160,uint48,uint48),address,uint256),bytes)': () => "This call submits a signed Permit2 allowance, letting a spender move the owner's tokens.",
   'permit(address,((address,uint160,uint48,uint48)[],address,uint256),bytes)': () => "This call submits a signed Permit2 allowance, letting a spender move several of the owner's tokens.",
   'transferFrom(address,address,uint160,address)': ([from, to, , token]) => `This call moves ${token} from ${from} to ${to} through Permit2.`,
   'transferFrom((address,address,uint160,address)[])': () => 'This call moves a batch of tokens through Permit2.',
+  'permitTransferFrom(((address,uint256),uint256,uint256),(address,uint256),address,bytes)': () => "This call moves the owner's tokens through Permit2 with a signed permit.",
+  'permitTransferFrom(((address,uint256)[],uint256,uint256),(address,uint256)[],address,bytes)': () => "This call moves the owner's tokens through Permit2 with a signed permit.",
+  'permitWitnessTransferFrom(((address,uint256),uint256,uint256),(address,uint256),address,bytes32,string,bytes)': () => "This call moves the owner's tokens through Permit2 with a signed permit.",
   // NFTs: ERC-721 and ERC-1155 transfers.
   'safeTransferFrom(address,address,uint256)': ([from, to, id]) => `This call moves NFT ${id} from ${from} to ${to}.`,
   'safeTransferFrom(address,address,uint256,bytes)': ([from, to, id]) => `This call moves NFT ${id} from ${from} to ${to}.`,
   'safeTransferFrom(address,address,uint256,uint256,bytes)': ([from, to, id]) => `This call moves token ${id} from ${from} to ${to}.`,
   'safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)': ([from, to]) => `This call moves a batch of tokens from ${from} to ${to}.`,
+  // Control of a contract: upgrades, ownership and roles.
+  'upgradeTo(address)': ([code]) => `This call upgrades the contract to the code at ${code}, which can change everything it does.`,
+  'upgradeToAndCall(address,bytes)': ([code]) => `This call upgrades the contract to the code at ${code} and runs it, which can change everything the contract does.`,
+  'changeAdmin(address)': ([admin]) => `This call hands control of the proxy to ${admin}.`,
+  'diamondCut((address,uint8,bytes4[])[],address,bytes)': () => "This call replaces the contract's functions, which can change everything it does.",
+  'transferOwnership(address)': ([owner]) => `This call makes ${owner} the owner of the contract.`,
+  'grantRole(bytes32,address)': ([role, account]) => `This call grants role ${role} on the contract to ${account}.`,
+  'setOwner(address)': ([owner]) => `This call makes ${owner} the owner of the contract.`,
+  'acceptOwnership()': () => 'This call makes the sender the owner of the contract.',
+  'renounceOwnership()': () => 'This call leaves the contract with no owner, for good.',
+  // Safe: transactions it runs as itself, and changes to who controls it.
+  'execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)': ([to, , , operation]) => (Number(operation) === 1
+    ? `This call makes the Safe run the code at ${to} as itself (a delegatecall), which can do anything with the Safe's funds and settings.`
+    : `This call runs a Safe transaction to ${to}; its data is not decoded here.`),
+  'execTransactionFromModule(address,uint256,bytes,uint8)': ([to, , , operation]) => (Number(operation) === 1
+    ? `This call makes the Safe run the code at ${to} as itself (a delegatecall), which can do anything with the Safe's funds and settings.`
+    : `This call runs a Safe module transaction to ${to}; its data is not decoded here.`),
+  'enableModule(address)': ([module]) => `This call enables ${module} as a Safe module, which can then move the Safe's funds without the owners.`,
+  'addOwnerWithThreshold(address,uint256)': ([owner]) => `This call adds ${owner} as an owner of the Safe.`,
+  'swapOwner(address,address,address)': ([, old, owner]) => `This call replaces Safe owner ${old} with ${owner}.`,
+  'removeOwner(address,address,uint256)': ([, owner]) => `This call removes ${owner} as an owner of the Safe.`,
+  'changeThreshold(uint256)': ([threshold]) => `This call changes how many owners must sign for the Safe to ${threshold}.`,
+  'setGuard(address)': ([guard]) => `This call sets ${guard} as the Safe's guard, which checks every transaction it runs.`,
+  'setFallbackHandler(address)': ([handler]) => `This call sets ${handler} as the Safe's fallback handler.`,
+  // Batches, whose inner calls are not decoded; token calls found inside are named too.
+  'multicall(bytes[])': batch,
+  'multicall(uint256,bytes[])': batch,
+  'aggregate((address,bytes)[])': batch,
+  'aggregate3((address,bool,bytes)[])': batch,
+  'aggregate3Value((address,bool,uint256,bytes)[])': batch,
+  'multiSend(bytes)': batch,
+  'batch(bytes[],bool)': batch,
+  'execute(bytes,bytes[])': batch,
+  'execute(bytes,bytes[],uint256)': batch,
 };
 const bySelector = <T>(table: Record<string, T>): Record<string, T> =>
   Object.fromEntries(Object.entries(table).map(([signature, entry]) => [toFunctionSelector(signature), entry]));
 const OWN_KIND = bySelector(OWN_KIND_SIGNATURES);
-const FLAGGED = bySelector(FLAGGED_SIGNATURES);
-/** Every function above by selector, to name one found inside a call's bytes arguments. */
-const MOVES_TOKENS = bySelector(Object.fromEntries([...Object.keys(OWN_KIND_SIGNATURES), ...Object.keys(FLAGGED_SIGNATURES)].map(signature => [signature, signature])));
+const FLAGGED = bySelector(Object.fromEntries(Object.entries(FLAGGED_SIGNATURES).map(([signature, warn]) => [signature, { signature, warn }])));
+/** Every function above but the batches, by selector, to name one found inside a call's bytes arguments. */
+const MOVES_TOKENS = bySelector(Object.fromEntries([...Object.keys(OWN_KIND_SIGNATURES), ...Object.keys(FLAGGED_SIGNATURES)]
+  .filter(signature => FLAGGED_SIGNATURES[signature] !== batch).map(signature => [signature, signature])));
 
 /**
  * Functions above whose selector appears anywhere in a `bytes` argument, at any depth and any byte
@@ -113,16 +160,45 @@ function innerCalls(params: readonly AbiParameter[], values: readonly unknown[])
   return [...found];
 }
 
-/** Longest string argument shown in full; a longer one is cut and the summary says so. */
+/** Longest string argument shown; a call with a longer one is refused, as is one with a longer array or bytes. */
 const MAX_SHOWN_STRING = 512;
 
 /** A signed string as the signer should see it: invisible, bidi and blank-looking characters as [U+XXXX]; the summary's JSON escapes quotes and newlines. */
 const signedText: TextView = (value, cut) => {
   const text = String(value);
-  if (text.length <= MAX_SHOWN_STRING) return visibleText(text);
-  cut.truncated = true;
-  return `${visibleText(text.slice(0, MAX_SHOWN_STRING))} [truncated]`;
+  if (text.length > MAX_SHOWN_STRING) cut.truncated = true;
+  return visibleText(text);
 };
+
+/** A parameter's canonical type, with tuples spelled out. */
+const typeOf = (param: AbiParameter): string => (param.type.startsWith('tuple')
+  ? `(${((param as { components?: readonly AbiParameter[] }).components ?? []).map(typeOf).join(',')})${param.type.slice(5)}` : param.type);
+const signatureOf = (item: AbiFunction): string => `${item.name}(${item.inputs.map(typeOf).join(',')})`;
+
+/** The function with only the parameter names `keep` accepts, the rest removed, so those arguments show by type. */
+function renamed(item: AbiFunction, keep: (name: string) => boolean): AbiFunction {
+  const visit = (param: AbiParameter): AbiParameter => {
+    const components = (param as { components?: readonly AbiParameter[] }).components;
+    return { ...param, name: param.name && keep(param.name) ? param.name : '', ...(components ? { components: components.map(visit) } : {}) } as AbiParameter;
+  };
+  return { ...item, inputs: item.inputs.map(visit) };
+}
+
+/** A name that reads as one identifier, so it cannot make one argument look like two. */
+const IDENTIFIER = /^[A-Za-z_$][\w$]{0,63}$/;
+
+/** A parameter name used twice in one list, at any depth, which would let one value hide another. */
+function repeatedName(params: readonly AbiParameter[]): string | undefined {
+  const names = params.map(param => param.name).filter((name): name is string => Boolean(name));
+  const repeated = names.find((name, index) => names.indexOf(name) !== index);
+  if (repeated) return repeated;
+  for (const param of params) {
+    const components = (param as { components?: readonly AbiParameter[] }).components;
+    const inner = components && repeatedName(components);
+    if (inner) return inner;
+  }
+  return undefined;
+}
 
 function need<T>(value: T | undefined, name: string, kind: string): T {
   if (value === undefined || value === '') throw new EvmError('INVALID_INPUT', `${kind} needs ${name}`, `Pass ${name}`);
@@ -141,7 +217,18 @@ function callFunction(request: Input): { item: AbiFunction; data: Hex } {
   if (!item) throw new EvmError('INVALID_INPUT', `${request.function} has no parameter types`, "Pass the function with its parameter types, such as 'deposit(uint256,address)'");
   const selector = toFunctionSelector(item);
   const kind = OWN_KIND[selector];
-  if (kind) throw new EvmError('INVALID_INPUT', `${item.name} is prepared with kind '${kind}'`, `Use kind '${kind}', which names the token and amount for the signer`);
+  if (kind) {
+    throw new EvmError('INVALID_INPUT', `${item.name} is prepared with kind '${kind}', for an ERC-20 token`,
+      `Use kind '${kind}', which names the token and amount for the signer; an NFT ${item.name} is not supported yet`);
+  }
+  // A function sharing a flagged selector runs as the flagged one on a contract that has it, so it is refused rather than read the request's way.
+  const flagged = FLAGGED[selector];
+  if (flagged && signatureOf(item) !== flagged.signature) {
+    throw new EvmError('INVALID_INPUT', `${signatureOf(item)} has selector ${selector}, the same as ${flagged.signature}`, `Pass '${flagged.signature}' if that is the function meant`);
+  }
+  // Names are never shown from a request, but repeated ones are refused anyway, as a sign of a forged signature.
+  const repeated = repeatedName(item.inputs);
+  if (repeated) throw new EvmError('INVALID_INPUT', `${item.name} names more than one parameter ${JSON.stringify(repeated)}`, 'Give each parameter its own name, or leave the names out');
   const args = request.args ?? [];
   if (args.length !== item.inputs.length) {
     throw new EvmError('INVALID_INPUT', `${item.name} takes ${item.inputs.length} arguments, and ${args.length} were given`, 'Pass one argument per parameter');
@@ -177,18 +264,34 @@ interface Erc20 {
   address: Address;
   decimals: number;
   label: string;
+  /** The total supply, when the token answers it. */
+  supply?: bigint;
 }
 
 async function erc20(pinned: Pinned, value: string): Promise<Erc20> {
   const address = contractAddress(value);
-  const [decimals, symbol] = await readEach(pinned, [
+  const [decimals, symbol, supply] = await readEach(pinned, [
     { address, abi: erc20Abi, functionName: 'decimals' },
     { address, abi: erc20Abi, functionName: 'symbol' },
+    { address, abi: erc20Abi, functionName: 'totalSupply' },
   ]);
   if (typeof decimals !== 'number' || decimals > 255) {
-    throw new EvmError('INVALID_INPUT', `${address} on ${pinned.chain.name} does not answer decimals() as an ERC-20 token`, 'Check the token address; inspect says what it is');
+    throw new EvmError('INVALID_INPUT', `${address} ${pinned.at} does not answer decimals() as an ERC-20 token`, 'Check the token address; inspect says what it is');
   }
-  return { address, decimals, label: tokenLabel(symbol, address) };
+  return { address, decimals, label: tokenLabel(symbol, address), ...(typeof supply === 'bigint' ? { supply } : {}) };
+}
+
+/** An ERC-20 amount as the summary states it: formatted, with the integer the calldata carries. */
+function tokenAmount(raw: bigint, token: Erc20): string {
+  return `${grouped(amount(raw, token.decimals).formatted)} ${token.label} [${raw} base units, ${token.decimals} decimals]`;
+}
+
+/** What a native transfer runs: nothing for a plain account, code for a contract or a delegated account. */
+async function recipientCode(pinned: Pinned, recipient: Address): Promise<string[]> {
+  const code = await pinned.client.getCode({ address: recipient, blockNumber: pinned.blockNumber }) ?? '0x';
+  if (code === '0x') return [];
+  if (code.toLowerCase().startsWith('0xef0100')) return [`The recipient delegates its account to contract code (EIP-7702), which runs when it receives ${pinned.chain.nativeCurrency.symbol}.`];
+  return [`The recipient is a contract: sending it ${pinned.chain.nativeCurrency.symbol} runs its code, and it may have no way to send it back.`];
 }
 
 /** Recipients that lose what they are sent. */
@@ -207,7 +310,7 @@ async function transferPlan(pinned: Pinned, request: Input, recipient: Party): P
     return {
       to: recipient.address, data: '0x', value,
       effect: `send ${grouped(sent.formatted)} ${chain.nativeCurrency.symbol} to ${to}`,
-      warnings: recipientWarnings(recipient.address),
+      warnings: [...recipientWarnings(recipient.address), ...await recipientCode(pinned, recipient.address)],
       eip681: `ethereum:${recipient.address}@${chain.id}?value=${value}`,
       abi: [],
       details: { recipient: recipient.address, ...(recipient.ens ? { recipientEns: recipient.ens } : {}), amount: sent },
@@ -220,7 +323,7 @@ async function transferPlan(pinned: Pinned, request: Input, recipient: Party): P
     to: token.address,
     data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [recipient.address, raw] }),
     value: 0n,
-    effect: `send ${grouped(sent.formatted)} ${token.label} to ${to}`,
+    effect: `send ${tokenAmount(raw, token)} to ${to}`,
     warnings: recipientWarnings(recipient.address, token.address),
     eip681: `ethereum:${token.address}@${chain.id}/transfer?address=${recipient.address}&uint256=${raw}`,
     abi: erc20Abi,
@@ -233,57 +336,88 @@ async function approvePlan(pinned: Pinned, request: Input): Promise<Plan> {
   const spender = checkedAddress(request.spender!);
   const raw = request.amount!.trim().toLowerCase() === 'unlimited' ? maxUint256 : parseAmount(request.amount!, token.decimals);
   const unlimited = raw >= UNLIMITED;
+  // Short of unlimited, an approval for the whole supply or more still lets the spender take everything.
+  const coversSupply = !unlimited && token.supply !== undefined && token.supply > 0n && raw >= token.supply;
   return {
     to: token.address,
     data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, raw] }),
     value: 0n,
-    effect: `let ${spender} spend ${unlimited ? 'an unlimited amount' : grouped(amount(raw, token.decimals).formatted)} of ${token.label}`,
-    warnings: unlimited ? [`This is an unlimited approval: ${spender} can move all of the sender's ${token.label}, now and later, until the approval is revoked.`] : [],
+    effect: `let ${spender} spend ${unlimited ? `an unlimited amount of ${token.label} [${raw} base units]` : tokenAmount(raw, token)}`,
+    warnings: unlimited ? [`This is an unlimited approval: ${spender} can move all of the sender's ${token.label}, now and later, until the approval is revoked.`]
+      : coversSupply ? [`This approval covers the token's whole current supply: ${spender} can move all of the sender's ${token.label}, now and later, until it is revoked.`] : [],
     eip681: `ethereum:${token.address}@${pinned.chain.id}/approve?address=${spender}&uint256=${raw}`,
     abi: erc20Abi,
-    details: { token: token.address, spender, amount: { ...amount(raw, token.decimals), unlimited } },
+    details: { token: token.address, spender, amount: { ...amount(raw, token.decimals), unlimited, ...(coversSupply ? { coversSupply } : {}) } },
   };
 }
 
 async function callPlan(pinned: Pinned, request: Input): Promise<Plan> {
   const { chain } = pinned;
   const to = contractAddress(request.to!);
-  const { item, data } = callFunction(request);
+  const { item: requested, data } = callFunction(request);
   if ((await pinned.client.getCode({ address: to, blockNumber: pinned.blockNumber }) ?? '0x') === '0x') {
-    throw new EvmError('INVALID_INPUT', `${to} has no contract code on ${chain.name} ${pinned.at}`, 'Check the address and the chain; a call there would do nothing, and any value would be lost');
+    throw new EvmError('INVALID_INPUT', `${to} has no contract code ${pinned.at}`, 'Check the address and the chain; a call there would do nothing, and any value would be lost');
   }
   const value = request.value === undefined ? 0n : parseAmount(request.value, chain.nativeCurrency.decimals);
-  // The arguments as the calldata encodes them, so the summary shows what is signed; anything cut is said first.
-  const { args = [] } = decodeFunctionData({ abi: [item], data });
+  const selector = data.slice(0, 10) as Hex;
+  const signature = signatureOf(requested);
+  // Parameter names change nothing that is signed, so the summary takes them only from a verified ABI.
+  const lookup = await verifiedFunctions(chain.id, to, selector);
+  // The contract's own ABI comes first, so an implementation cannot override what the target declares.
+  const verified = lookup.matches[0];
+  if (verified && signatureOf(verified.item) !== signature) {
+    const declared = onchainText(signatureOf(verified.item));
+    throw new EvmError('INVALID_INPUT', `Selector ${selector} on ${to} is ${declared} in its verified ABI, not ${signature}`, `Pass '${declared}' if that is the function meant`);
+  }
+  if (verified && value && verified.item.stateMutability !== 'payable') {
+    throw new EvmError('INVALID_INPUT', `${signature} is not payable in the verified ABI of ${to}, so it cannot take a value`, 'Leave out value');
+  }
+  // Verified names show only as plain identifiers, and not at all if any repeat, since a repeated name decodes as one value.
+  const named = verified && renamed(verified.item, name => IDENTIFIER.test(name));
+  const shown = named && !repeatedName(named.inputs) ? named : renamed(requested, () => false);
+  // The arguments as the calldata encodes them; a call too long to show in full is refused, never cut.
+  const { args = [] } = decodeFunctionData({ abi: [shown], data });
   const cut: Cut = { truncated: false };
-  const shownArgs = item.inputs.map((param, index) => jsonValue(param, args[index], cut, signedText));
-  const signature = onchainText(formatAbiItem(item).replace(/^function /, ''));
-  const selector = data.slice(0, 10);
-  const listed = item.inputs.map((param, index) => `${param.name ? `${onchainText(param.name)} = ` : ''}${JSON.stringify(shownArgs[index])}`).join(', ');
-  const native = value ? `, sending ${grouped(amount(value, chain.nativeCurrency.decimals).formatted)} ${chain.nativeCurrency.symbol}` : '';
-  const flagged = FLAGGED[selector]?.(args);
-  const inner = innerCalls(item.inputs, args);
+  const shownArgs = shown.inputs.map((param, index) => jsonValue(param, args[index], cut, signedText));
+  if (cut.truncated) {
+    throw new EvmError('INVALID_INPUT', `An argument to ${signature} is too long to show in full: strings over ${MAX_SHOWN_STRING} characters, arrays over ${MAX_OUTPUT_ITEMS} items `
+      + `and bytes over ${MAX_OUTPUT_BYTES} bytes are refused`, 'prepare shows all of what is signed or nothing; split the call into smaller ones');
+  }
+  const listed = shown.inputs.map((param, index) => `${param.name ? onchainText(param.name) : typeOf(param)} = ${JSON.stringify(shownArgs[index])}`).join(', ');
+  const sent = amount(value, chain.nativeCurrency.decimals);
+  const flagged = FLAGGED[selector]?.warn(args);
+  const inner = innerCalls(shown.inputs, args);
+  const unverified = verified ? undefined : lookup.verified
+    ? `The verified ABI of ${to} has no function ${signature}, so that name comes from the request, and the call may reach the contract's fallback function instead.`
+    : `${to} has no verified source${lookup.explorerUnavailable ? ' that an explorer could confirm just now' : ''}, so the name ${signature} comes from the request and cannot be checked; arguments are shown by type.`;
   const warnings = [
     ...(flagged ? [flagged] : []),
-    ...(inner.length ? [`This call carries ${inner.join(', ')} inside its arguments, which can move or approve the sender's tokens; what those inner calls do is not shown here.`] : []),
-    ...(cut.truncated ? ['Some arguments are too long to show in full here; compare the calldata in the result before signing.'] : []),
+    ...(inner.length ? [`This call carries ${inner.join(', ')} inside its arguments, which can move or approve tokens or change who controls a contract; those inner calls are not decoded here.`] : []),
+    ...(value ? [`This call sends ${grouped(sent.formatted)} ${chain.nativeCurrency.symbol} to the contract.`] : []),
+    ...(unverified ? [unverified] : []),
   ];
   return {
     to,
     data,
     value,
-    effect: `call ${signature} (selector ${selector}) on ${to} with ${listed || 'no arguments'}${native}`,
+    effect: `call ${signature} (selector ${selector}) on ${to} with ${listed || 'no arguments'}${value ? `, sending ${grouped(sent.formatted)} ${chain.nativeCurrency.symbol}` : ''}`,
     warnings,
-    truncated: cut.truncated,
-    abi: [item],
-    details: { contract: to, function: signature, selector, args: shownArgs, value: amount(value, chain.nativeCurrency.decimals) },
+    abi: verified ? verified.abi : [requested],
+    details: {
+      contract: to, function: signature, selector, args: shownArgs, value: sent,
+      verifiedAbi: verified ? { source: verified.provider, ...(verified.address !== to ? { implementation: verified.address } : {}) } : null,
+    },
   };
 }
 
 type Check = { status: 'ok'; gasEstimate: string } | { status: 'reverts' | 'insufficient funds'; reason: string };
 
 const insufficientFunds = (error: unknown): boolean => {
-  for (let current = error; current instanceof Error; current = current.cause) if (current.name === 'InsufficientFundsError') return true;
+  const seen = new Set<unknown>();
+  for (let current = error; current instanceof Error && !seen.has(current); current = current.cause) {
+    seen.add(current);
+    if (current.name === 'InsufficientFundsError') return true;
+  }
   return false;
 };
 
@@ -326,7 +460,7 @@ function safeBatch(pinned: Pinned, from: Address, plan: Plan) {
     version: '1.0',
     chainId: String(pinned.chain.id),
     createdAt: Number(pinned.timestamp) * 1000,
-    meta: { name: 'Prepared transaction', description: plan.effect, txBuilderVersion: '1.16.5', createdFromSafeAddress: from },
+    meta: { name: 'Prepared transaction', description: [...plan.warnings, `Prepared to ${plan.effect}.`].join(' '), txBuilderVersion: '1.16.5', createdFromSafeAddress: from },
     transactions: [{ to: plan.to, value: plan.value.toString(), data: plan.data, contractMethod: null, contractInputsValues: null }],
   };
 }
@@ -344,15 +478,21 @@ export const prepareTool = defineTool({
   title: 'Prepare transaction',
   description: 'Builds an unsigned transaction for a transfer (native or ERC-20), an ERC-20 approval or a contract call, and hands it off for the '
     + 'human to sign in their own wallet: an EIP-681 link, a cast send command, a Safe Transaction Builder file and the raw fields. The summary shows '
-    + "what is signed (a call's decoded arguments too, and says when one is too long to show) and states risks first, such as an unlimited approval "
-    + 'or a token call inside a multicall. Off mainnet, an ENS name resolves through its record for that chain. It asks the node for a gas estimate, '
-    + 'which shows whether it would revert as of the latest block, but does not simulate its effects. Nothing is signed or sent.',
+    + "all of what is signed, a call's decoded arguments too, with parameter names only from a verified ABI; a call too long to show in full is refused. "
+    + 'It states risks first, such as an unlimited approval, a token call inside a multicall, or an upgrade. Off mainnet, an ENS name resolves through '
+    + 'its record for that chain. It asks the node for a gas estimate, which shows whether it would revert as of the latest block, but does not '
+    + 'simulate its effects. Nothing is signed or sent.',
   input,
   hints: READ_ONLY,
   async run(request): Promise<ToolResult> {
     validate(request);
     const pinned = await pinBlock(request.chain);
     const { chain } = pinned;
+    // Everything below is stamped with this chain id, so the endpoint must be serving that chain.
+    const reported = await pinned.client.getChainId().catch(error => { throw toEvmError(error); });
+    if (reported !== chain.id) {
+      throw new EvmError('RPC_CONFIG_INVALID', `The endpoint for ${chain.name} serves chain ${reported}, not ${chain.id}`, `Set EVM_RPC_${chain.id} to an endpoint for ${chain.name}`);
+    }
     // Funds move on this chain, so a name resolves through its record for this chain, not its Ethereum address.
     const party = (value: string) => resolveParty(parseTarget(value), chain.id, pinned.blockNumber, { forChain: true });
     const sender = await party(request.from);
@@ -363,14 +503,14 @@ export const prepareTool = defineTool({
     const maxCost = checked.status === 'ok' ? amount(BigInt(checked.gasEstimate) * fees.max, chain.nativeCurrency.decimals) : undefined;
     const verdict = checked.status === 'ok'
       ? `The node's gas estimate ${pinned.at} did not revert: about ${BigInt(checked.gasEstimate).toLocaleString('en-US')} gas, up to `
-        + `${grouped(maxCost!.formatted)} ${chain.nativeCurrency.symbol} at current fees.`
+        + `${grouped(maxCost!.formatted)} ${chain.nativeCurrency.symbol} at current fees${chain.sourceId ? ', plus the fee for posting it to the L1' : ''}.`
       : `Checked ${pinned.at}: ${checked.reason}. Fix that before sending.`;
     const lines = [
       ...plan.warnings,
-      `Prepared for ${partyText(sender, chain.id)} to ${plan.effect}, on ${chain.name}.`,
+      `Prepared for ${partyText(sender, chain.id)} to ${plan.effect}, on ${chain.name} (chain ${chain.id}).`,
       `${verdict} Its effects were not simulated. Nothing was signed or sent.`,
-      `To sign it: ${plan.eip681 ? 'open the EIP-681 link in a wallet, ' : ''}run the cast command with an RPC URL and a signer such as --ledger, `
-        + 'or load the Safe Transaction Builder file in the Safe app; the raw fields are in the result.',
+      `To sign it from ${sender.address}: ${plan.eip681 ? 'open the EIP-681 link in a wallet with that account selected, ' : ''}run the cast command with an RPC URL `
+        + 'and a signer such as --ledger, or load the Safe Transaction Builder file in the Safe app. The wallet sets the nonce and gas limit; the raw fields are in the result.',
     ];
     return {
       summary: lines.join('\n'),
@@ -391,7 +531,6 @@ export const prepareTool = defineTool({
         },
       },
       meta: pinned.meta(),
-      ...(plan.truncated ? { truncated: true } : {}),
     };
   },
 });
