@@ -4,6 +4,7 @@
  * message ends with the next action, so a client that shows only text still gets it.
  */
 import { onchainText } from "./output.js";
+import { redactSecrets } from "./rpc.js";
 
 export type EvmErrorCode =
   | "CHAIN_UNKNOWN"
@@ -60,12 +61,13 @@ function names(error: unknown): string[] {
 /**
  * viem's short message (without its URL and version lines) plus the details the node or server
  * sent, which often say what went wrong ("invalid API key"). A server can send anything, so the
- * details are sanitized like onchain text.
+ * details are sanitized like onchain text, after configured secrets are redacted: the cap could
+ * otherwise cut a key short enough that redaction no longer recognises it.
  */
 function shortMessage(error: Error): string {
   const { shortMessage: short, details } = error as { shortMessage?: unknown; details?: unknown };
   const head = (typeof short === "string" && short) || error.message.split("\n")[0] || error.name;
-  const detail = typeof details === "string" ? onchainText(details) : "";
+  const detail = typeof details === "string" ? onchainText(redactSecrets(details)) : "";
   return (detail && !head.includes(detail) ? `${head.replace(/\.$/, "")}: ${detail}` : head).replace(/\.$/, "");
 }
 

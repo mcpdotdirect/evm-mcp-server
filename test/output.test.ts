@@ -79,6 +79,22 @@ describe("errors", () => {
     expect(toEvmError("text")).toMatchObject({ code: "INTERNAL" });
   });
 
+  test("node details are redacted before the cap, so a key cut at 256 characters cannot leak", () => {
+    const key = "A1B2C3D4E5F60718293A4B5C6D7E8F90";
+    const saved = process.env.EVM_RPC_1;
+    process.env.EVM_RPC_1 = `https://rpc.example/v2/${key}`;
+    try {
+      for (const pad of [230, 240, 250]) {
+        const details = `${"x".repeat(pad)} https://rpc.example/v2/${key}`;
+        const { message } = toolErrorData(new HttpRequestError({ url: "http://x", status: 503, details }));
+        expect(message, String(pad)).not.toContain(key.slice(0, 8));
+      }
+    } finally {
+      if (saved === undefined) delete process.env.EVM_RPC_1;
+      else process.env.EVM_RPC_1 = saved;
+    }
+  });
+
   test("an EvmError passes through; its message ends with the next step, its structured form does not", () => {
     const error = new EvmError("INVALID_INPUT", "Bad thing", "Do the other thing");
     expect(toEvmError(error)).toBe(error);
