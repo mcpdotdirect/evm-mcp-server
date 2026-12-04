@@ -132,8 +132,6 @@ All services are exposed through a consistent interface of MCP tools, resources,
 - Kroma Sepolia
 - Zora Sepolia
 - Celo Alfajores
-- Goerli
-- Holesky
 - Flow Testnet
 - Filecoin Calibration
 - Lumia Testnet
