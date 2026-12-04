@@ -160,7 +160,7 @@ jobs:
           if npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
             echo "::notice::$NAME@$VERSION is already on npm, so publish is skipped and its dist-tags are left as they are."
           else
-            npm publish "release/$TARBALL" --access public --tag "$DIST_TAG" --ignore-scripts
+            npm publish "./release/$TARBALL" --access public --tag "$DIST_TAG" --ignore-scripts
           fi
 
   release:
