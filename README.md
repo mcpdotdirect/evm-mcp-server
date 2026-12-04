@@ -47,7 +47,7 @@ All services are exposed through a consistent interface of MCP tools, resources,
 - **Multi-chain support** for 60+ EVM-compatible networks (34 mainnets + 26 testnets)
 - **Chain information** including blockNumber, chainId, and RPCs
 - **Block data** access by number, hash, or latest
-- **Transaction details** and receipts with decoded logs
+- **Transactions explained**: the function called, token transfers and approvals, fee, and why it reverted
 - **Address balances** for the native token and ERC-20 tokens, with allowances, plus ERC-721 owners and ERC-1155 balances
 - **ENS resolution** for human-readable Ethereum addresses (use 'vitalik.eth' instead of '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045')
 
@@ -64,9 +64,10 @@ All services are exposed through a consistent interface of MCP tools, resources,
 
 ### Transactions
 
-- **Gas estimation** for transaction planning
-- **Transaction status** and receipt information
-- **Error handling** with descriptive messages
+- **What a transaction did**: who called which function, decoded from the verified ABI, with its ERC-20, ERC-721 and ERC-1155 transfers and approvals and its fee
+- **Why it reverted**, replayed at the previous block, with the revert reason or custom error decoded
+- **Pending transactions** reported as such, so an agent can ask again
+- **Errors that name the next step**, with a stable code and whether a retry may help
 
 ### AI-Guided Workflows (Prompts)
 
@@ -390,7 +391,7 @@ const result = await client.callTool({
 
 ### Tools
 
-The server provides 9 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-design.md`). `inspect` takes an ENS name as its target and `balances` as its owner; the other tools take 0x addresses.
+The server provides 7 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-design.md`). `inspect` takes an ENS name as its target and `balances` as its owner; the other tools take 0x addresses.
 
 #### Chains
 
@@ -407,7 +408,7 @@ The server provides 9 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-d
 
 Text from contracts and explorers (returned strings, revert reasons, contract names, file paths) is sanitized, and source code shows invisible characters such as bidi overrides as `[U+202E]` code points.
 
-`chains`, `inspect`, `token`, `balances`, `read` and `source` answer in the 3.0 format: the text is a short summary, and `structuredContent` carries the data plus a `meta` object (chain id, block number and hash, endpoint labels). Amounts are `{raw, decimals, formatted}`, and an error carries `{code, message, next, retriable}`.
+Every tool answers in the 3.0 format: the text is a short summary, and `structuredContent` carries the data plus a `meta` object (chain id, block number and hash, endpoint labels). Amounts are `{raw, decimals, formatted}`, and an error carries `{code, message, next, retriable}`.
 
 #### Addresses and tokens
 
@@ -417,13 +418,11 @@ Text from contracts and explorers (returned strings, revert reasons, contract na
 | `token`   | An ERC-20 token's name, symbol, decimals and total supply at one block, and whether it is verified. Accepts tokens that return name and symbol as bytes32 | `chain`, `address`, `block` |
 | `balances` | An owner's native balance and up to 50 ERC-20 balances at one block, with each token's allowance for `spender`. With `contract` and `tokenId`, an ERC-721 token's owner and token URI, or an ERC-1155 token's URI and the owner's balance | `chain`, `owner` (address or ENS name), `tokens`, `spender`, `contract`, `tokenId`, `block` |
 
-#### Block & Transaction Information
+#### Transactions
 
-| Tool Name                 | Description                       | Key Parameters                          |
-| ------------------------- | --------------------------------- | --------------------------------------- |
-| `get_transaction`         | Get transaction details           | `txHash`, `network`                     |
-| `get_transaction_receipt` | Get transaction receipt with logs | `txHash`, `network`                     |
-| `wait_for_transaction`    | Wait for transaction confirmation | `txHash`, `confirmations`, `network`    |
+| Tool Name | Description | Key Parameters |
+| --------- | ----------- | -------------- |
+| `explain_tx` | What a transaction did: who called which function (named from the verified ABI), the ERC-20, ERC-721 and ERC-1155 transfers and approvals it logged (50 shown, with `truncated` set past that), its fee, and why it reverted, replayed at the previous block. A transaction not yet in a block is reported as pending. Native transfers made inside contract calls are not shown, and token events are as the emitting contract logged them, so a malicious contract can log transfers that never happened | `chain`, `hash` |
 
 ### Resources
 
@@ -462,7 +461,7 @@ mcp-evm-server/
 │       ├── explorers.ts        # Verified source from Etherscan, Sourcify and Blockscout
 │       ├── ens.ts              # ENS both ways on Ethereum mainnet
 │       ├── tools/              # 3.0 tools: chains, inspect, token, balances, read, source
-│       └── services/           # Services behind the v2 transaction tools
+│       └── services/clients.ts # viem clients per chain, over the configured endpoints
 ├── package.json
 ├── tsconfig.json
 └── README.md
@@ -472,10 +471,10 @@ mcp-evm-server/
 
 To modify or extend the server:
 
-1. Add new services in the appropriate file under `src/core/services/`
-2. Register new tools in `src/mcp/tools.ts`
+1. Write a tool in `src/core/tools/` with `defineTool`, returning a summary, data and `meta` (see `chains.ts` or `token.ts`)
+2. Add it to the list in `src/mcp/tools.ts`
 3. Register new resources in `src/mcp/resources.ts`
-4. Add new network support in `src/core/chains.ts`
+4. Add a chain through the JSON file named by `EVM_CHAINS_FILE`, or let viem's registry supply it
 5. HTTP settings come from the environment variables under [Server Configuration](#server-configuration)
 
 ## 📄 License

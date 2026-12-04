@@ -16,9 +16,14 @@ export const BLOCK = {
   receiptsRoot: `0x${"00".repeat(32)}`, transactionsRoot: `0x${"00".repeat(32)}`, size: "0x0", totalDifficulty: "0x0", uncles: [],
 };
 
+/** Thrown by a handler to make the call revert with `data`, such as an encoded custom error. */
+export class Revert {
+  constructor(readonly data: Hex) {}
+}
+
 export interface FakeContract {
   abi: Abi;
-  /** Returns the decoded result; throwing makes the call revert with no data. */
+  /** Returns the decoded result; throwing a Revert reverts with its data, and anything else reverts with none. */
   handle: (name: string, args: readonly unknown[]) => unknown;
 }
 
@@ -34,10 +39,12 @@ export interface FakeChain {
   /** Makes a call to Multicall3 revert as a whole, as an out-of-gas batch would. */
   failMulticall?: boolean;
   blockNumber?: bigint;
+  /** eth_getTransactionByHash and eth_getTransactionReceipt answers by lower-case hash, as JSON-RPC objects; a missing hash is null. */
+  transactions?: Record<string, { tx: Record<string, unknown>; receipt?: Record<string, unknown> }>;
 }
 
 /** A revert as a node reports it: JSON-RPC error 3, which viem does not retry. */
-const revert = () => new RpcRequestError({ body: {}, error: { code: 3, message: "execution reverted", data: "0x" }, url: "http://127.0.0.1" });
+const revert = (data: Hex = "0x") => new RpcRequestError({ body: {}, error: { code: 3, message: "execution reverted", data }, url: "http://127.0.0.1" });
 
 /** Installs the fake for every chain, and returns the eth_call targets it saw, in order. */
 export function fakeChain(chain: FakeChain): string[] {
@@ -56,8 +63,8 @@ export function fakeChain(chain: FakeChain): string[] {
     let result;
     try {
       result = contract.handle(functionName, args ?? []);
-    } catch {
-      throw revert();
+    } catch (error) {
+      throw revert(error instanceof Revert ? error.data : "0x");
     }
     return encodeFunctionResult({ abi: contract.abi, functionName, result } as never);
   };
@@ -71,6 +78,8 @@ export function fakeChain(chain: FakeChain): string[] {
       if (method === "eth_getCode") return chain.code?.[(args[0] as string).toLowerCase()] ?? "0x";
       if (method === "eth_getStorageAt") return chain.storage?.[`${(args[0] as string).toLowerCase()}:${args[1]}`] ?? pad("0x0");
       if (method === "eth_getBalance") return `0x${(chain.balances?.[(args[0] as string).toLowerCase()] ?? 0n).toString(16)}`;
+      if (method === "eth_getTransactionByHash") return chain.transactions?.[(args[0] as string).toLowerCase()]?.tx ?? null;
+      if (method === "eth_getTransactionReceipt") return chain.transactions?.[(args[0] as string).toLowerCase()]?.receipt ?? null;
       if (method !== "eth_call") throw new Error(`unexpected ${method}`);
       if (chain.down === "internal") throw new RpcRequestError({ body: {}, error: { code: -32603, message: "upstream unavailable" }, url: "http://127.0.0.1" });
       if (chain.down) throw new HttpRequestError({ url: "http://127.0.0.1", status: 503, details: "upstream unavailable" });
@@ -82,8 +91,8 @@ export function fakeChain(chain: FakeChain): string[] {
       const results = inner.map(({ target, callData }) => {
         try {
           return { success: true, returnData: answer(target, callData) };
-        } catch {
-          return { success: false, returnData: "0x" as Hex };
+        } catch (error) {
+          return { success: false, returnData: (error instanceof RpcRequestError ? (error as { data?: Hex }).data : undefined) ?? "0x" };
         }
       });
       return encodeFunctionResult({ abi: multicall3Abi, functionName: "aggregate3", result: results });

@@ -37,43 +37,27 @@ export function registerEVMPrompts(mcpServer: McpServer) {
 
 ## Investigation Process
 
-### 1. Gather Transaction Data
-- Call \`get_transaction\` to fetch transaction details
-- Call \`get_transaction_receipt\` to get status and gas used
-- Note: both calls are read-only and free
+### 1. Explain It
+- Call \`explain_tx\` with \`chain\` ${network} and \`hash\` ${txHash}
+- It gives the status, who called which function, the token transfers and approvals it logged, its fee and gas, and why it reverted
+- If it is pending, say so and call \`explain_tx\` again shortly
+- If it is not found, check the chain: the hash may belong to another network, or it may not be mined yet
 
-### 2. Status Assessment
-Determine transaction state:
-- **Pending**: Not yet mined (check mempool conditions)
-- **Confirmed**: Successfully executed (status='success')
-- **Failed**: Execution failed (status='failed')
-- **Replaced**: Transaction was dropped/replaced (check nonce)
+### 2. Failure Analysis
+If it reverted:
 
-### 3. Failure Analysis
-If transaction failed, investigate:
+**Out of Gas**: the summary says when it used all of its gas limit; suggest a higher limit.
 
-**Out of Gas**:
-- Compare gasUsed vs gasLimit in receipt
-- If gasUsed >= gasLimit, suggest increasing gas limit
+**Contract Revert**: start from the revert reason, which comes from replaying the call at the previous block.
+- Check the function and arguments it decoded
+- Use \`read\` at the block before it to check what the reason points at (balances, allowances, ownership, paused state)
+- Use \`source\` on the contract to find the require or custom error that produced the reason
+- If the replay succeeds, the revert depended on a transaction earlier in the same block, such as a front-run
 
-**Contract Revert**:
-- Check function called and parameters
-- Verify sufficient balance/approvals
-- Look for require/revert statements in contract
+**Nonce or replacement**: a hash that never appears may have been replaced by another transaction with the same nonce from the same sender.
 
-**Invalid Nonce**:
-- Compare transaction nonce with account's current nonce
-- Suggest pending transactions may need replacement
-
-**Other Issues**:
-- Check sender/recipient addresses are valid
-- Verify function parameters are correct type
-- Look for access control restrictions
-
-### 4. Gas Analysis
-- Calculate gas cost: gasUsed * gasPrice
-- Compare to current gas prices (call \`chains\` with the chain)
-- Assess if overpaid or underpaid
+### 3. Fee Analysis
+- Compare its fee with current gas prices (call \`chains\` with the chain)
 
 ## Output Format
 

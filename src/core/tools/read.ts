@@ -242,7 +242,7 @@ export const MAX_OUTPUT_ITEMS = 100;
 export const MAX_OUTPUT_BYTES = 2048;
 
 /** Set when a decoded value was cut to the limits above. */
-interface Cut {
+export interface Cut {
   truncated: boolean;
 }
 

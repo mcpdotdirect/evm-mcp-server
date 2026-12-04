@@ -83,6 +83,14 @@ function causeNumber(error: unknown, key: "status" | "code", name?: string): num
   return undefined;
 }
 
+/** A decoded custom error as `Name(arg, ...)`, sanitized as onchain text: integers and strings bare, anything else as JSON. */
+export function errorCall(errorName: string, args: readonly unknown[]): string {
+  const shown = args.map(arg => (typeof arg === "string" || typeof arg === "bigint"
+    ? String(arg)
+    : JSON.stringify(arg, (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value))));
+  return onchainText(`${errorName}(${shown.join(", ")})`);
+}
+
 /**
  * What a revert said, built from viem's decoded fields rather than its message: the reason
  * string or custom error is written by the contract's author, so it is sanitized like any
@@ -95,12 +103,7 @@ function revertMessage(error: Error): string {
     if (current.name !== "ContractFunctionRevertedError") continue;
     const { reason, data, signature } = current as { reason?: unknown; data?: { errorName?: unknown; args?: unknown }; signature?: unknown };
     if (typeof reason === "string" && reason) return `The call reverted: "${onchainText(reason)}"`;
-    if (data && typeof data.errorName === "string") {
-      const args = (Array.isArray(data.args) ? data.args : []).map(arg => (typeof arg === "string" || typeof arg === "bigint"
-        ? String(arg)
-        : JSON.stringify(arg, (_key, value: unknown) => (typeof value === "bigint" ? value.toString() : value))));
-      return `The call reverted with ${onchainText(`${data.errorName}(${args.join(", ")})`)}`;
-    }
+    if (data && typeof data.errorName === "string") return `The call reverted with ${errorCall(data.errorName, Array.isArray(data.args) ? data.args : [])}`;
     if (typeof signature === "string") return `The call reverted with an unknown error ${onchainText(signature)}`;
   }
   const { details } = error as { details?: unknown };
