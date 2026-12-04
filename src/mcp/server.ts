@@ -3,13 +3,14 @@ import { registerEVMResources } from "./resources.js";
 import { registerEVMTools } from "./tools.js";
 import { registerEVMPrompts } from "./prompts.js";
 import { getSupportedNetworks, loadChainRegistry } from "../core/chains.js";
-import { redactSecrets } from "../core/rpc.js";
+import { redactSecrets, validateRpcOverrides } from "../core/rpc.js";
 
 // Create and start the MCP server
 async function startServer() {
   try {
-    // Fail at startup, with the error's next step, if EVM_CHAINS_FILE is broken
+    // Fail at startup, with the error's next step, if EVM_CHAINS_FILE or an EVM_RPC_<chainId> is broken
     loadChainRegistry();
+    validateRpcOverrides();
 
     // Create a new MCP server instance with capabilities
     const server = new McpServer(
