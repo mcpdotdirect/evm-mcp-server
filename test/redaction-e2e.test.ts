@@ -47,7 +47,7 @@ describe("an echoing RPC endpoint leaks nothing through a tool result", () => {
       test(`[${runtime}] ${name}`, async () => {
         const server = await startHttpServer({ EVM_RPC_8453: url }, runtime);
         try {
-          const message = await callToolOverHttp(server.port, "get_latest_block", { network: "base" });
+          const message = await callToolOverHttp(server.port, "chains", { chain: "base", block: "latest" });
           const text = JSON.stringify(message);
           expect(text).toContain("EVM_RPC_8453#1");
           expect(text).toContain("denied");

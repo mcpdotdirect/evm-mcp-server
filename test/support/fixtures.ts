@@ -33,7 +33,7 @@ export interface ToolFixture {
   tool: string;
   args: Record<string, unknown>;
   calls: RecordedCall[];
-  output: { isError: boolean; text: string };
+  output: { isError: boolean; text: string; structuredContent?: unknown };
 }
 
 export const TOOL_FIXTURE_DIR = join(import.meta.dir, "../fixtures/tools");

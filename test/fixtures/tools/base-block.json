@@ -1,10 +1,10 @@
 {
   "description": "an early Base block by number",
   "recordedAt": "2026-12-04",
-  "tool": "get_block",
+  "tool": "chains",
   "args": {
-    "blockIdentifier": "2",
-    "network": "base"
+    "chain": "base",
+    "block": "2"
   },
   "calls": [
     {
@@ -42,6 +42,41 @@
   ],
   "output": {
     "isError": false,
-    "text": "{\n  \"hash\": \"0x3a2e00b18c1a14c4779fc7438ff77b7e64d54ea26e6fcd01d57e3b38f1563af3\",\n  \"parentHash\": \"0x07eee59d552f482e0f350933b8e96f824aa0bfa28267de53dcb0ddbe868a4bf9\",\n  \"sha3Uncles\": \"0x1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347\",\n  \"miner\": \"0x4200000000000000000000000000000000000011\",\n  \"stateRoot\": \"0xdfb96d7810d6220d4a3fe4b96c7a64a839a2328e3b8eab822976a3a2ded4b42a\",\n  \"transactionsRoot\": \"0x88152e3b10fd00534faabb9f41a4269864bb62f8cfb31b2b3bd7ec90afcaa9bf\",\n  \"receiptsRoot\": \"0x3f71ebd8822765e8146170b0f930f55f753dbb867f55e4e605894016cd32f1e2\",\n  \"logsBloom\": \"0x00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000\",\n  \"difficulty\": \"0\",\n  \"number\": \"2\",\n  \"gasLimit\": \"30000000\",\n  \"gasUsed\": \"46913\",\n  \"timestamp\": \"1686789351\",\n  \"extraData\": \"0x\",\n  \"mixHash\": \"0xae36673a68b9370a513a06698115fd86cc7faf4d6c248a982fbc3ae29c442da2\",\n  \"nonce\": \"0x0000000000000000\",\n  \"baseFeePerGas\": \"960650931\",\n  \"size\": \"870\",\n  \"uncles\": [],\n  \"transactions\": [\n    \"0x2e153fdb0c9226f5c036893f9285e0e90ebdb0829a2d93eb7c9c93b63e0fcfd4\"\n  ],\n  \"totalDifficulty\": null\n}"
+    "text": "Block 2 on Base was mined 2023-06-15 00:35:51 UTC with 1 transaction, using 46,913 of 30,000,000 gas.",
+    "structuredContent": {
+      "chain": {
+        "id": 8453,
+        "name": "Base",
+        "nativeCurrency": {
+          "name": "Ether",
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "testnet": false
+      },
+      "block": {
+        "number": "2",
+        "hash": "0x3a2e00b18c1a14c4779fc7438ff77b7e64d54ea26e6fcd01d57e3b38f1563af3",
+        "parentHash": "0x07eee59d552f482e0f350933b8e96f824aa0bfa28267de53dcb0ddbe868a4bf9",
+        "timestamp": "2023-06-15T00:35:51.000Z",
+        "transactions": 1,
+        "gasUsed": "46913",
+        "gasLimit": "30000000",
+        "baseFeePerGas": {
+          "raw": "960650931",
+          "decimals": 9,
+          "formatted": "0.960650931"
+        },
+        "miner": "0x4200000000000000000000000000000000000011"
+      },
+      "meta": {
+        "chainId": 8453,
+        "blockNumber": "2",
+        "blockHash": "0x3a2e00b18c1a14c4779fc7438ff77b7e64d54ea26e6fcd01d57e3b38f1563af3",
+        "endpoints": [
+          "public"
+        ]
+      }
+    }
   }
 }

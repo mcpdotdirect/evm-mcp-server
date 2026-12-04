@@ -20,6 +20,7 @@ describe("recorded tool fixtures", () => {
       const result = await client.callTool({ name: fixture.tool, arguments: fixture.args });
       expect(resultText(result)).toBe(fixture.output.text);
       expect(Boolean(result.isError)).toBe(fixture.output.isError);
+      if (fixture.output.structuredContent !== undefined) expect(result.structuredContent).toEqual(fixture.output.structuredContent);
       expect(replay.unused()).toEqual([]);
     });
   }
@@ -29,7 +30,7 @@ describe("replay transport", () => {
   test("an unrecorded request fails loudly instead of reaching the network", async () => {
     setTransportProvider(replayProvider([]).provider);
     const client = await connectToolsClient();
-    const result = await client.callTool({ name: "get_latest_block", arguments: { network: "base" } });
+    const result = await client.callTool({ name: "chains", arguments: { chain: "base", block: "latest" } });
     expect(result.isError).toBe(true);
     expect(resultText(result)).toContain("No recorded response for eth_getBlockByNumber on chain 8453");
   });
@@ -46,10 +47,10 @@ describe("recorder", () => {
     const recorder = recordingProvider(keyed);
     setTransportProvider(recorder.provider);
     const client = await connectToolsClient();
-    const result = await client.callTool({ name: "get_latest_block", arguments: { network: "base" } });
+    const result = await client.callTool({ name: "chains", arguments: { chain: "base", block: "latest" } });
     expect(takeBlockedHosts()).toEqual(["base-mainnet.example.invalid"]);
     const recorded = recorder.scrub(JSON.stringify({ calls: recorder.calls, text: resultText(result) }));
     expect(recorded).not.toContain("SECRETKEY123");
-    expect(recorded).toContain(RPC_URL_PLACEHOLDER);
+    expect(recorder.scrub(`request to ${keyed} failed`)).toBe(`request to ${RPC_URL_PLACEHOLDER} failed`);
   });
 });

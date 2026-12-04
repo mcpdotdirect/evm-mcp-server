@@ -304,7 +304,7 @@ function unknownChain(chainIdentifier: number | string): EvmError {
   return new EvmError(
     'CHAIN_UNKNOWN',
     `Unsupported network: ${chainIdentifier}`,
-    `Use a chain id or a name from get_supported_networks, or add the chain to the JSON file named by ${CHAINS_FILE_ENV}`
+    `Use a chain id or a name that the chains tool lists, or add the chain to the JSON file named by ${CHAINS_FILE_ENV}`
   );
 }
 
@@ -399,3 +399,35 @@ export function getSupportedChainCount(): number {
   return getRegistry().byId.size;
 }
 
+
+export interface ChainEntry {
+  id: number;
+  name: string;
+  /** Every name and alias that resolves to the chain, lowercase. */
+  names: string[];
+  nativeSymbol: string;
+  testnet: boolean;
+  /** Added or replaced by the chains file. */
+  fromFile: boolean;
+}
+
+/** Every chain that resolves, by id, with the names it answers to. */
+export function listChains(): ChainEntry[] {
+  const { byId, byName, fromFile } = getRegistry();
+  const namesById = new Map<number, string[]>();
+  for (const [name, id] of byName) {
+    const names = namesById.get(id) ?? [];
+    names.push(name);
+    namesById.set(id, names);
+  }
+  return [...byId.values()]
+    .sort((a, b) => a.id - b.id)
+    .map(chain => ({
+      id: chain.id,
+      name: chain.name,
+      names: (namesById.get(chain.id) ?? []).sort(),
+      nativeSymbol: chain.nativeCurrency.symbol,
+      testnet: Boolean(chain.testnet),
+      fromFile: fromFile.has(chain.id),
+    }));
+}
