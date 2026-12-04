@@ -4,6 +4,7 @@
  * message ends with the next action, so a client that shows only text still gets it.
  */
 import { decodeErrorResult, type Abi, type Hex } from "viem";
+import { positionalErrors } from "./abi.js";
 import { onchainText } from "./output.js";
 import { redactSecrets } from "./rpc.js";
 
@@ -114,7 +115,8 @@ export function decodedRevert(error: unknown, abi: Abi = []): string | undefined
   const data = revertData(error);
   if (!data) return undefined;
   try {
-    const { errorName, args = [] } = decodeErrorResult({ abi, data });
+    // By position: viem drops a tuple component named __proto__ when it decodes into an object.
+    const { errorName, args = [] } = decodeErrorResult({ abi: positionalErrors(abi), data });
     return errorName === "Error" ? `"${onchainText(args[0])}"` : errorCall(errorName, args);
   } catch {
     return `an unknown error ${onchainText(data.slice(0, 10))}`;

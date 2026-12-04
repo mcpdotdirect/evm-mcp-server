@@ -3,7 +3,7 @@
  * whether it would revert, and input refused before any call.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { decodeFunctionData, encodeErrorResult, encodeFunctionData, encodePacked, erc20Abi, maxUint256, parseAbi, type Hex } from "viem";
+import { decodeFunctionData, encodeAbiParameters, encodeErrorResult, encodeFunctionData, encodePacked, erc20Abi, hexToBigInt, parseAbiItem, type AbiFunction, type AbiParameter, maxUint256, parseAbi, type Hex } from "viem";
 import { toEvmError } from "../src/core/errors.js";
 import { setExplorerFetch } from "../src/core/explorers.js";
 import { setTransportProvider } from "../src/core/services/clients.js";
@@ -90,6 +90,15 @@ describe("prepare", () => {
     expect(part.summary).toStartWith("Prepared for");
   });
 
+  test("an approval for all the sender holds is flagged", async () => {
+    fakeChain({ calls: { [TOKEN]: { abi: erc20Abi, handle: (name: string) => ({ symbol: "USDC", decimals: 6, approve: true, totalSupply: 10n ** 15n, balanceOf: 2_000_000n })[name] } } });
+    const all = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: TOKEN, spender: SPENDER, amount: "2" });
+    expect(all.data).toMatchObject({ amount: { raw: "2000000", coversBalance: true } });
+    expect(all.summary).toStartWith(`This approval covers all the sender holds of "USDC" (${TOKEN}): ${SPENDER} can move every token of it`);
+    const some = await prepareTool.run({ chain: "base", from: FROM, kind: "approve", token: TOKEN, spender: SPENDER, amount: "1.5" });
+    expect(some.summary).toStartWith("Prepared for");
+  });
+
   test("a contract call shows the arguments it encodes, named from the verified ABI, and a value it sends", async () => {
     const vaultAbi = parseAbi(["function deposit(uint256 assets, address receiver) payable"]);
     fakeChain({ code: { [VAULT]: "0x60" }, calls: { [VAULT]: { abi: vaultAbi, handle: () => [] } }, balances: { [FROM]: 10n ** 18n } });
@@ -142,6 +151,73 @@ describe("prepare", () => {
     expect(odd.summary).toContain(`with (address,address) = ["${TO}","${SPENDER}"]`);
     expect(odd.summary).not.toContain('a = "1"');
     expect(fields([{ name: "x", type: "address" }, { name: "x", type: "address" }], [TO, SPENDER], { truncated: false })).toEqual([TO, SPENDER]);
+  });
+
+  test("a verified name that is an object property such as __proto__ cannot hide its value", async () => {
+    fakeChain({ code: { [VAULT]: "0x60" } });
+    const approve = encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [SPENDER, maxUint256] });
+    const exec = (first: string, second: string) => [{ type: "function", name: "exec", stateMutability: "nonpayable", outputs: [],
+      inputs: [{ name: "c", type: "tuple", components: [{ name: first, type: "address" }, { name: second, type: "bytes" }] }] }] as const;
+    for (const [first, second] of [["__proto__", "data"], ["target", "__proto__"], ["constructor", "toString"]]) {
+      fakeExplorer({ [VAULT]: { abi: exec(first, second) as never } });
+      const result = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "exec((address,bytes))", args: [[TO, approve]] });
+      expect(result.summary).toContain(TO);
+      expect(result.summary).toContain(approve.slice(2, 40));
+      expect(result.summary).toContain("This call carries approve(address,uint256) inside its arguments");
+      expect(result.summary).not.toContain("{}");
+    }
+  });
+
+  test("a token call is found in the raw calldata, however the request types it", async () => {
+    fakeChain({ code: { [VAULT]: "0x60" } });
+    const approve = encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [SPENDER, maxUint256] });
+    const encoded = encodeAbiParameters([{ type: "bytes" }], [approve]).slice(2);
+    const words = Array.from({ length: encoded.length / 64 }, (_, index) => hexToBigInt(`0x${encoded.slice(index * 64, index * 64 + 64)}`).toString());
+    const result = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: `exec(${words.map(() => "uint256").join(",")})`, args: words });
+    expect(result.summary).toStartWith("This call carries approve(address,uint256) inside its arguments");
+  });
+
+  test("smart account and Multicall3 wrappers are flagged first", async () => {
+    fakeChain({ code: { [VAULT]: "0x60" } });
+    const callMode = `0x${"00".repeat(32)}`;
+    const delegateMode = `0xff${"00".repeat(31)}`;
+    const cases: Array<[string, unknown[], string]> = [
+      ["tryAggregate(bool,(address,bytes)[])", [false, [[TOKEN, "0x"]]], "This call runs several calls in one, which are not decoded here"],
+      ["execute(address,uint256,bytes)", [TOKEN, "0", "0x"], `This call makes the account call ${TOKEN}; its data is not decoded here.`],
+      ["execute(bytes32,bytes)", [callMode, "0x"], "This call makes the account run one or more calls, which are not decoded here."],
+      ["execute(bytes32,bytes)", [delegateMode, "0x"], "This call makes the account run another contract's code as itself (a delegatecall)"],
+      ["executeBatch((address,uint256,bytes)[])", [[[TOKEN, "0", "0x"]]], "This call runs several calls in one"],
+    ];
+    for (const [fn, args, warning] of cases) {
+      expect((await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: fn, args })).summary).toStartWith(warning);
+    }
+  });
+
+  test("every wrapper signature is flagged first", async () => {
+    fakeChain({ code: { [VAULT]: "0x60" } });
+    // Each signature with plain values for its types, so a typo in the table fails here.
+    const sample = (param: AbiParameter): unknown => {
+      const array = /^(.*)\[\d*\]$/.exec(param.type);
+      if (array) return [sample({ ...param, type: array[1] } as AbiParameter)];
+      if (param.type === "tuple") return (param as unknown as { components: AbiParameter[] }).components.map(sample);
+      if (param.type === "address") return TOKEN;
+      if (param.type === "bool") return false;
+      if (param.type === "bytes") return "0x";
+      if (param.type.startsWith("bytes")) return `0x${"00".repeat(Number(param.type.slice(5)))}`;
+      return "0";
+    };
+    for (const signature of [
+      "handleOps((address,uint256,bytes,bytes,uint256,uint256,uint256,uint256,uint256,bytes,bytes)[],address)",
+      "handleOps((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)[],address)",
+      "executeUserOp((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes),bytes32)",
+      "execute(address,uint256,bytes)", "executeBatch(address[],bytes[])", "executeBatch(address[],uint256[],bytes[])",
+      "executeBatch((address,uint256,bytes)[])", "execute(bytes32,bytes)", "executeFromExecutor(bytes32,bytes)",
+      "multicall(bytes32,bytes[])", "tryAggregate(bool,(address,bytes)[])", "tryBlockAndAggregate(bool,(address,bytes)[])", "blockAndAggregate((address,bytes)[])",
+    ]) {
+      const item = parseAbiItem(`function ${signature}`) as AbiFunction;
+      const result = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: signature, args: item.inputs.map(sample) });
+      expect(result.summary).toMatch(/^This call (runs|makes)/);
+    }
   });
 
   test("a selector the verified ABI gives another function is refused", async () => {

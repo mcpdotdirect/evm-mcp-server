@@ -148,6 +148,22 @@ describe("explain_tx", () => {
     expect(result.summary).toContain(`- unnamed token (${NFT}) #9 from ${TO} to ${FROM}`);
   });
 
+  test("verified arguments named __proto__ or constructor are never hidden", async () => {
+    const abi = [
+      { type: "function", name: "exec", stateMutability: "nonpayable", inputs: [{ type: "tuple", name: "call", components: [{ type: "address", name: "__proto__" }, { type: "uint256", name: "amount" }] }], outputs: [] },
+      { type: "function", name: "send", stateMutability: "nonpayable", inputs: [{ type: "address", name: "__proto__" }, { type: "uint256", name: "constructor" }], outputs: [] },
+    ] as const satisfies Abi;
+    fakeExplorer({ [TO]: { abi } });
+    const tuple = encodeFunctionData({ abi, functionName: "exec", args: [[OTHER, 7n]] as never });
+    fakeChain({ transactions: transaction({ input: tuple }) });
+    const exec = await explainTxTool.run({ chain: "base", hash: HASH });
+    expect(exec.data).toMatchObject({ call: { function: "exec((address,uint256))", args: { call: [OTHER, "7"] } } });
+    const flat = encodeFunctionData({ abi, functionName: "send", args: [OTHER, 7n] });
+    fakeChain({ transactions: transaction({ input: flat }) });
+    const send = await explainTxTool.run({ chain: "base", hash: HASH });
+    expect(send.data).toMatchObject({ call: { function: "send(address,uint256)", args: [OTHER, "7"] } });
+  });
+
   test("an unverified function shows its selector, and says when an explorer was down", async () => {
     fakeExplorer({}, { down: true });
     fakeChain({ transactions: transaction({ input: "0xdeadbeef" }) });
@@ -230,6 +246,14 @@ describe("explain_tx on a revert", () => {
     const result = await explainTxTool.run({ chain: "base", hash: HASH });
     expect(result.data).toMatchObject({ status: "reverted", revertReason: 'It reverted with "not allowed"' });
     expect(result.summary).toContain(`Transaction ${HASH} reverted at block 100 on Base`);
+  });
+
+  test("a custom error's tuple component named __proto__ is not hidden", async () => {
+    const bad = { type: "error", name: "Bad", inputs: [{ type: "tuple", name: "info", components: [{ type: "uint256", name: "__proto__" }, { type: "uint256", name: "b" }] }] } as const;
+    fakeExplorer({ [TO]: { abi: [...vaultAbi, bad] } });
+    const data = encodeErrorResult({ abi: [bad], errorName: "Bad", args: [[5n, 6n]] as never });
+    fakeChain({ transactions: transaction({ input, status: "reverted" }), calls: vault(() => { throw new Revert(data); }) });
+    expect((await explainTxTool.run({ chain: "base", hash: HASH })).data).toMatchObject({ revertReason: 'It reverted with Bad([\\"5\\",\\"6\\"])' });
   });
 
   test("a custom error decoded with the verified ABI, a panic, and a revert without data", async () => {

@@ -178,6 +178,21 @@ describe("read", () => {
     expect(decimals.data).toMatchObject({ value: "6" });
   });
 
+  test("outputs named __proto__ or constructor are never hidden, in a tuple or at the top", async () => {
+    const abi = [
+      { type: "function", name: "pair", stateMutability: "view", inputs: [], outputs: [{ type: "tuple", name: "p", components: [{ type: "uint256", name: "__proto__" }, { type: "uint256", name: "b" }] }] },
+      { type: "function", name: "two", stateMutability: "view", inputs: [], outputs: [{ type: "uint256", name: "__proto__" }, { type: "uint256", name: "b" }] },
+      { type: "function", name: "ctor", stateMutability: "view", inputs: [], outputs: [{ type: "tuple", name: "", components: [{ type: "uint256", name: "constructor" }, { type: "uint256", name: "b" }] }] },
+    ] as const satisfies Abi;
+    fakeExplorer({ [PROXY]: { abi } });
+    fakeRpc({ [PROXY]: { abi, handle: () => [5n, 6n] } });
+    for (const fn of ["pair", "two", "ctor"]) {
+      const result = await readTool.run({ chain: "base", address: PROXY, function: fn });
+      expect(result.data, fn).toMatchObject({ ok: true, value: ["5", "6"] });
+      expect(result.summary, fn).toContain("5");
+    }
+  });
+
   test("an address with no code is INVALID_INPUT with a next step, not an internal error", async () => {
     fakeExplorer({});
     fakeRpc({});
@@ -233,6 +248,17 @@ describe("read", () => {
     fakeRpc({ [PROXY]: { abi, handle: () => { throw new Revert(encodeErrorResult({ abi, errorName: "Paused", args: [IMPL] })); } } });
     await expect(readTool.run({ chain: "base", address: PROXY, function: "check" }))
       .rejects.toMatchObject({ code: "CONTRACT_REVERTED", detail: expect.stringContaining(`The call reverted with Paused(${IMPL})`) });
+  });
+
+  test("a custom error's tuple component named __proto__ is not hidden", async () => {
+    const abi = [
+      { type: "function", name: "check", stateMutability: "view", inputs: [], outputs: [{ type: "bool", name: "" }] },
+      { type: "error", name: "Bad", inputs: [{ type: "tuple", name: "info", components: [{ type: "uint256", name: "__proto__" }, { type: "uint256", name: "b" }] }] },
+    ] as const satisfies Abi;
+    fakeExplorer({ [PROXY]: { abi } });
+    fakeRpc({ [PROXY]: { abi, handle: () => { throw new Revert(encodeErrorResult({ abi, errorName: "Bad", args: [[5n, 6n]] as never })); } } });
+    await expect(readTool.run({ chain: "base", address: PROXY, function: "check" }))
+      .rejects.toMatchObject({ code: "CONTRACT_REVERTED", detail: expect.stringContaining('The call reverted with Bad([\\"5\\",\\"6\\"])') });
   });
 
   test("a bare name on a Diamond is searched across its facets and must be routed by the Diamond", async () => {

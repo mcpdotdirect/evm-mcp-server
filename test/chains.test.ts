@@ -2,8 +2,9 @@ import { afterAll, afterEach, describe, expect, mock, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as viemChains from "viem/chains";
 import { base, hyperEvm, xLayerTestnet } from "viem/chains";
-import { getChain, getRpcUrl, getSupportedChainCount, getSupportedNetworks, isPublicHttpsUrl, resetChainRegistry, resolveChainId } from "../src/core/chains.js";
+import { getChain, getRpcUrl, getSupportedChainCount, getSupportedNetworks, isPublicHttpsUrl, networkNameMap, resetChainRegistry, resolveChainId } from "../src/core/chains.js";
 import { EvmError } from "../src/core/errors.js";
 import { ANVIL_ADDRESS } from "./helpers.js";
 
@@ -104,6 +105,36 @@ describe("chain registry from viem plus a chains file", () => {
     expect(getChain(999)).toBe(hyperEvm);
   });
 
+  test("a viem export name resolves to its own network, or is unknown", () => {
+    for (const name of ["zoraTestnet", "wanchainTestnet"]) {
+      expect(() => getChain(name), name).toThrow("Unsupported network");
+    }
+    expect(getChain("hyperliquid")).toBe(hyperEvm);
+    expect(getChain("x1Testnet")).toBe(xLayerTestnet);
+    for (const [key, value] of Object.entries(viemChains)) {
+      if (Object.hasOwn(networkNameMap, key.toLowerCase())) continue;
+      const exported = value as { id?: number; testnet?: boolean; nativeCurrency?: { symbol: string } };
+      let chain;
+      try {
+        chain = getChain(key);
+      } catch {
+        continue;
+      }
+      expect(chain.id, key).toBe(exported.id!);
+      expect(Boolean(chain.testnet), key).toBe(Boolean(exported.testnet));
+      expect(chain.nativeCurrency.symbol, key).toBe(exported.nativeCurrency!.symbol);
+    }
+  });
+
+  test("Goerli, Holesky and the testnets built on them are retired: not listed and not resolved", () => {
+    for (const name of ["goerli", "holesky", "optimismGoerli", "baseGoerli", "arbitrumGoerli", "lineaGoerli", "lineaTestnet", "metisGoerli", "morphHolesky", "polygonMumbai"]) {
+      expect(() => getChain(name), name).toThrow("Unsupported network");
+      expect(getSupportedNetworks()).not.toContain(name);
+    }
+    expect(() => getChain(5)).toThrow("Unsupported network: 5");
+    expect(() => getChain(17000)).toThrow("Unsupported network: 17000");
+  });
+
   test("the chains file adds a chain and its aliases", () => {
     resetChainRegistry({
       EVM_CHAINS_FILE: write("add.json", {
@@ -151,6 +182,20 @@ describe("chain registry from viem plus a chains file", () => {
     expect((error as EvmError).code).toBe("CHAIN_CONFIG_INVALID");
     expect((error as EvmError).message).toContain("chains.0.id");
     expect(() => resetChainRegistry({ EVM_CHAINS_FILE: write("garbled.json", "{nope") })).toThrow("Cannot read chains file");
+  });
+
+  test("a chains file that is not JSON is refused without quoting its contents", () => {
+    const path = write("leaky.json", '{"chains":[{"rpcUrls":["https://rpc.example/v2/SECRETKEY123"]}');
+    let error: unknown;
+    try {
+      resetChainRegistry({ EVM_CHAINS_FILE: path });
+    } catch (caught) {
+      error = caught;
+    }
+    expect((error as EvmError).code).toBe("CHAIN_CONFIG_INVALID");
+    expect((error as EvmError).message).toContain("not valid JSON");
+    expect((error as EvmError).message).not.toContain("SECRETKEY123");
+    expect((error as EvmError).message).not.toContain("rpc.example");
   });
 
   test("an unknown name is CHAIN_UNKNOWN and says how to add a chain", () => {
