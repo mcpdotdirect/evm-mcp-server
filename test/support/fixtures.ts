@@ -74,7 +74,7 @@ export function replayProvider(calls: RecordedCall[]): { provider: TransportProv
     const key = callKey(call.chainId, call.method, call.params);
     queues.set(key, [...(queues.get(key) ?? []), call]);
   }
-  const provider: TransportProvider = (_rpcUrl, chainId) =>
+  const provider: TransportProvider = (_endpoints, chainId) =>
     custom({
       async request({ method, params }) {
         const call = queues.get(callKey(chainId, method, params))?.shift();
@@ -126,9 +126,9 @@ export function recordingProvider(urlOverride?: string): {
     return out;
   };
 
-  const provider: TransportProvider = (rpcUrl, chainId) => {
-    const url = urlOverride ?? rpcUrl;
-    urls.add(url);
+  const provider: TransportProvider = (endpoints, chainId) => {
+    for (const endpoint of endpoints) urls.add(endpoint.url);
+    const url = urlOverride ?? endpoints[0].url;
     let inner: { request: EIP1193RequestFn } | undefined;
     return custom({
       async request({ method, params }) {

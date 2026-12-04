@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { withRedaction } from "./redaction.js";
 import { getSupportedNetworks } from "../core/chains.js";
 
 /**
@@ -13,7 +14,8 @@ import { getSupportedNetworks } from "../core/chains.js";
  *
  * @param server The MCP server instance
  */
-export function registerEVMResources(server: McpServer) {
+export function registerEVMResources(mcpServer: McpServer) {
+  const server = withRedaction(mcpServer);
   server.registerResource(
     "supported_networks",
     "evm://networks",

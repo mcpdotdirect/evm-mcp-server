@@ -5,6 +5,7 @@ import express, { Request, Response } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { buildAllowedHostnames, formatHostForUrl, hostOriginGuard, isLoopbackHost, resolveBindHost } from "./security.js";
 import { isSigningEnabled } from "../core/signing.js";
+import { redactSecrets } from "../core/rpc.js";
 
 // Environment variables
 const PORT = parseInt(process.env.MCP_PORT || "3001", 10);
@@ -57,7 +58,7 @@ setInterval(() => {
       const transport = transports.get(sessionId);
       if (transport) {
         transport.close().catch(err =>
-          console.error(`Error closing stale session ${sessionId}:`, err)
+          console.error(`Error closing stale session ${sessionId}: ${redactSecrets(String(err))}`)
         );
       }
       transports.delete(sessionId);
@@ -72,7 +73,7 @@ startServer().then(s => {
   server = s;
   console.error("MCP Server initialized successfully");
 }).catch(error => {
-  console.error("Failed to initialize server:", error);
+  console.error(`Failed to initialize server: ${redactSecrets(String(error))}`);
   process.exit(1);
 });
 
@@ -112,7 +113,13 @@ app.post("/mcp", async (req: Request, res: Response) => {
     });
 
     // Connect the transport to the server
-    await server.connect(transport);
+    try {
+      await server.connect(transport);
+    } catch (error) {
+      console.error(`Error connecting transport: ${redactSecrets(String(error))}`);
+      if (!res.headersSent) res.status(500).json({ error: "Internal server error" });
+      return;
+    }
     console.error("New transport connected to server");
   } else {
     // Invalid session ID provided
@@ -125,9 +132,9 @@ app.post("/mcp", async (req: Request, res: Response) => {
   try {
     await transport.handleRequest(req, res, req.body);
   } catch (error) {
-    console.error(`Error handling request: ${error}`);
+    console.error(`Error handling request: ${redactSecrets(String(error))}`);
     if (!res.headersSent) {
-      res.status(500).json({ error: `Internal server error: ${error}` });
+      res.status(500).json({ error: `Internal server error: ${redactSecrets(String(error))}` });
     }
   }
 });
@@ -153,9 +160,9 @@ app.get("/mcp", async (req: Request, res: Response) => {
   try {
     await transport.handleRequest(req, res);
   } catch (error) {
-    console.error(`Error handling SSE request: ${error}`);
+    console.error(`Error handling SSE request: ${redactSecrets(String(error))}`);
     if (!res.headersSent) {
-      res.status(500).json({ error: `Internal server error: ${error}` });
+      res.status(500).json({ error: `Internal server error: ${redactSecrets(String(error))}` });
     }
   }
 });
@@ -174,9 +181,9 @@ app.delete("/mcp", async (req: Request, res: Response) => {
   try {
     await transport.handleRequest(req, res);
   } catch (error) {
-    console.error(`Error closing session: ${error}`);
+    console.error(`Error closing session: ${redactSecrets(String(error))}`);
     if (!res.headersSent) {
-      res.status(500).json({ error: `Internal server error: ${error}` });
+      res.status(500).json({ error: `Internal server error: ${redactSecrets(String(error))}` });
     }
   }
 });
@@ -213,7 +220,7 @@ process.on('SIGINT', async () => {
   // Close all active transports
   for (const [sessionId, transport] of transports) {
     console.error(`Closing transport for session: ${sessionId}`);
-    await transport.close();
+    await transport.close().catch(error => console.error(`Error closing session ${sessionId}: ${redactSecrets(String(error))}`));
   }
   transports.clear();
 
@@ -225,7 +232,7 @@ process.on('SIGTERM', async () => {
 
   for (const [sessionId, transport] of transports) {
     console.error(`Closing transport for session: ${sessionId}`);
-    await transport.close();
+    await transport.close().catch(error => console.error(`Error closing session ${sessionId}: ${redactSecrets(String(error))}`));
   }
   transports.clear();
 
@@ -239,7 +246,7 @@ const httpServer = app.listen(PORT, HOST, () => {
   console.error(`Health check: http://${HOST_URL}/health`);
   console.error(`Protocol: MCP 2025-06-18 (Streamable HTTP)`);
 }).on('error', (err: Error) => {
-  console.error(`Server error: ${err}`);
+  console.error(`Server error: ${redactSecrets(String(err))}`);
   process.exit(1);
 });
 
