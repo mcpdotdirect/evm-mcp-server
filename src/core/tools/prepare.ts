@@ -53,6 +53,13 @@ function raised(spender: unknown, added: unknown): string {
   return `This call raises the allowance of ${spender}${(added as bigint) >= UNLIMITED ? ' by an unlimited amount' : ''}, letting it move more of the sender's tokens.`;
 }
 
+/** An ERC-7579 execution, whose mode's first byte is its call type; 0xff is a delegatecall. */
+function accountMode(mode: unknown): string {
+  return String(mode).slice(2, 4).toLowerCase() === 'ff'
+    ? "This call makes the account run another contract's code as itself (a delegatecall), which can do anything with its funds and settings."
+    : 'This call makes the account run one or more calls, which are not decoded here.';
+}
+
 function batch(): string {
   return 'This call runs several calls in one, which are not decoded here; check what each one does before signing.';
 }
@@ -124,6 +131,20 @@ const FLAGGED_SIGNATURES: Record<string, (args: readonly unknown[]) => string | 
   'batch(bytes[],bool)': batch,
   'execute(bytes,bytes[])': batch,
   'execute(bytes,bytes[],uint256)': batch,
+  'multicall(bytes32,bytes[])': batch,
+  'tryAggregate(bool,(address,bytes)[])': batch,
+  'tryBlockAndAggregate(bool,(address,bytes)[])': batch,
+  'blockAndAggregate((address,bytes)[])': batch,
+  // Smart accounts: ERC-4337 entry points and accounts, and ERC-7579 modes, which can delegatecall.
+  'handleOps((address,uint256,bytes,bytes,uint256,uint256,uint256,uint256,uint256,bytes,bytes)[],address)': batch,
+  'handleOps((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)[],address)': batch,
+  'executeUserOp((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes),bytes32)': () => 'This call runs a user operation for the account; its calls are not decoded here.',
+  'execute(address,uint256,bytes)': ([to]) => `This call makes the account call ${to}; its data is not decoded here.`,
+  'executeBatch(address[],bytes[])': batch,
+  'executeBatch(address[],uint256[],bytes[])': batch,
+  'executeBatch((address,uint256,bytes)[])': batch,
+  'execute(bytes32,bytes)': ([mode]) => accountMode(mode),
+  'executeFromExecutor(bytes32,bytes)': ([mode]) => accountMode(mode),
 };
 const bySelector = <T>(table: Record<string, T>): Record<string, T> =>
   Object.fromEntries(Object.entries(table).map(([signature, entry]) => [toFunctionSelector(signature), entry]));
@@ -134,30 +155,24 @@ const MOVES_TOKENS = bySelector(Object.fromEntries([...Object.keys(OWN_KIND_SIGN
   .filter(signature => FLAGGED_SIGNATURES[signature] !== batch).map(signature => [signature, signature])));
 
 /**
- * Functions above whose selector appears anywhere in a `bytes` argument, at any depth and any byte
- * offset: a multicall's entries, a Safe's execTransaction, a packed MultiSend, a wrapper inside a
- * wrapper. A selector matching by chance is about one in four billion per position.
+ * Functions above whose selector appears anywhere in the calldata's arguments, at any byte offset:
+ * a multicall's entries, a Safe's execTransaction, a packed MultiSend, a wrapper inside a wrapper.
+ * The raw calldata is scanned rather than what the types call `bytes`, since a request can type
+ * the same words as integers. A selector matching by chance is about one in four billion per position.
  */
-function innerCalls(params: readonly AbiParameter[], values: readonly unknown[]): string[] {
-  const found = new Set<string>();
-  const scan = (hex: string): void => {
-    for (const [selector, signature] of Object.entries(MOVES_TOKENS)) {
-      const needle = selector.slice(2);
-      for (let at = hex.indexOf(needle); at !== -1; at = hex.indexOf(needle, at + 1)) {
-        if (at % 2 === 0) { found.add(signature); break; }
+function innerCalls(data: Hex): string[] {
+  const hex = data.slice(10).toLowerCase();
+  const found: string[] = [];
+  for (const [selector, signature] of Object.entries(MOVES_TOKENS)) {
+    const needle = selector.slice(2);
+    for (let at = hex.indexOf(needle); at !== -1; at = hex.indexOf(needle, at + 1)) {
+      if (at % 2 === 0) {
+        found.push(signature);
+        break;
       }
     }
-  };
-  const visit = (param: AbiParameter, value: unknown): void => {
-    const array = /^(.*)\[\d*\]$/.exec(param.type);
-    if (array && Array.isArray(value)) value.forEach(entry => visit({ ...param, type: array[1] }, entry));
-    else if (param.type === 'tuple') {
-      const components = (param as { components?: readonly AbiParameter[] }).components ?? [];
-      components.forEach((component, index) => visit(component, Array.isArray(value) ? value[index] : (value as Record<string, unknown>)?.[component.name ?? '']));
-    } else if (param.type === 'bytes' && typeof value === 'string') scan(value.slice(2).toLowerCase());
-  };
-  params.forEach((param, index) => visit(param, values[index]));
-  return [...found];
+  }
+  return found;
 }
 
 /** Longest string argument shown; a call with a longer one is refused, as is one with a longer array or bytes. */
@@ -184,8 +199,12 @@ function renamed(item: AbiFunction, keep: (name: string) => boolean): AbiFunctio
   return { ...item, inputs: item.inputs.map(visit) };
 }
 
-/** A name that reads as one identifier, so it cannot make one argument look like two. */
+/**
+ * A name that reads as one identifier, so it cannot make one argument look like two, and is not a
+ * property every object already has, such as __proto__, which would show the prototype instead.
+ */
 const IDENTIFIER = /^[A-Za-z_$][\w$]{0,63}$/;
+const shownName = (name: string): boolean => IDENTIFIER.test(name) && !(name in Object.prototype);
 
 /** A parameter name used twice in one list, at any depth, which would let one value hide another. */
 function repeatedName(params: readonly AbiParameter[]): string | undefined {
@@ -331,23 +350,26 @@ async function transferPlan(pinned: Pinned, request: Input, recipient: Party): P
   };
 }
 
-async function approvePlan(pinned: Pinned, request: Input): Promise<Plan> {
+async function approvePlan(pinned: Pinned, request: Input, owner: Address): Promise<Plan> {
   const token = await erc20(pinned, request.token!);
   const spender = checkedAddress(request.spender!);
   const raw = request.amount!.trim().toLowerCase() === 'unlimited' ? maxUint256 : parseAmount(request.amount!, token.decimals);
   const unlimited = raw >= UNLIMITED;
-  // Short of unlimited, an approval for the whole supply or more still lets the spender take everything.
+  // Short of unlimited, an approval for the whole supply, or for all the sender holds, still lets the spender take everything.
   const coversSupply = !unlimited && token.supply !== undefined && token.supply > 0n && raw >= token.supply;
+  const [held] = unlimited || coversSupply ? [] : await readEach(pinned, [{ address: token.address, abi: erc20Abi, functionName: 'balanceOf', args: [owner] }]);
+  const coversBalance = typeof held === 'bigint' && held > 0n && raw >= held;
   return {
     to: token.address,
     data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, raw] }),
     value: 0n,
     effect: `let ${spender} spend ${unlimited ? `an unlimited amount of ${token.label} [${raw} base units]` : tokenAmount(raw, token)}`,
     warnings: unlimited ? [`This is an unlimited approval: ${spender} can move all of the sender's ${token.label}, now and later, until the approval is revoked.`]
-      : coversSupply ? [`This approval covers the token's whole current supply: ${spender} can move all of the sender's ${token.label}, now and later, until it is revoked.`] : [],
+      : coversSupply ? [`This approval covers the token's whole current supply: ${spender} can move all of the sender's ${token.label}, now and later, until it is revoked.`]
+        : coversBalance ? [`This approval covers all the sender holds of ${token.label}: ${spender} can move every token of it until the approval is used or revoked.`] : [],
     eip681: `ethereum:${token.address}@${pinned.chain.id}/approve?address=${spender}&uint256=${raw}`,
     abi: erc20Abi,
-    details: { token: token.address, spender, amount: { ...amount(raw, token.decimals), unlimited, ...(coversSupply ? { coversSupply } : {}) } },
+    details: { token: token.address, spender, amount: { ...amount(raw, token.decimals), unlimited, ...(coversSupply ? { coversSupply } : {}), ...(coversBalance ? { coversBalance } : {}) } },
   };
 }
 
@@ -373,10 +395,11 @@ async function callPlan(pinned: Pinned, request: Input): Promise<Plan> {
     throw new EvmError('INVALID_INPUT', `${signature} is not payable in the verified ABI of ${to}, so it cannot take a value`, 'Leave out value');
   }
   // Verified names show only as plain identifiers, and not at all if any repeat, since a repeated name decodes as one value.
-  const named = verified && renamed(verified.item, name => IDENTIFIER.test(name));
+  const named = verified && renamed(verified.item, shownName);
   const shown = named && !repeatedName(named.inputs) ? named : renamed(requested, () => false);
   // The arguments as the calldata encodes them; a call too long to show in full is refused, never cut.
-  const { args = [] } = decodeFunctionData({ abi: [shown], data });
+  // Decoded by position, without names, so no name can stand in for a value; names are attached as the values are shown.
+  const { args = [] } = decodeFunctionData({ abi: [renamed(shown, () => false)], data });
   const cut: Cut = { truncated: false };
   const shownArgs = shown.inputs.map((param, index) => jsonValue(param, args[index], cut, signedText));
   if (cut.truncated) {
@@ -386,13 +409,13 @@ async function callPlan(pinned: Pinned, request: Input): Promise<Plan> {
   const listed = shown.inputs.map((param, index) => `${param.name ? onchainText(param.name) : typeOf(param)} = ${JSON.stringify(shownArgs[index])}`).join(', ');
   const sent = amount(value, chain.nativeCurrency.decimals);
   const flagged = FLAGGED[selector]?.warn(args);
-  const inner = innerCalls(shown.inputs, args);
+  const inner = innerCalls(data);
   const unverified = verified ? undefined : lookup.verified
     ? `The verified ABI of ${to} has no function ${signature}, so that name comes from the request, and the call may reach the contract's fallback function instead.`
     : `${to} has no verified source${lookup.explorerUnavailable ? ' that an explorer could confirm just now' : ''}, so the name ${signature} comes from the request and cannot be checked; arguments are shown by type.`;
   const warnings = [
     ...(flagged ? [flagged] : []),
-    ...(inner.length ? [`This call carries ${inner.join(', ')} inside its arguments, which can move or approve tokens or change who controls a contract; those inner calls are not decoded here.`] : []),
+    ...(inner.length ? [`This call carries ${inner.join(', ')} inside its arguments, which can move or approve tokens, change who controls a contract, or run other code as it; those inner calls are not decoded here.`] : []),
     ...(value ? [`This call sends ${grouped(sent.formatted)} ${chain.nativeCurrency.symbol} to the contract.`] : []),
     ...(unverified ? [unverified] : []),
   ];
@@ -497,7 +520,7 @@ export const prepareTool = defineTool({
     const party = (value: string) => resolveParty(parseTarget(value), chain.id, pinned.blockNumber, { forChain: true });
     const sender = await party(request.from);
     const plan = request.kind === 'transfer' ? await transferPlan(pinned, request, await party(request.to!))
-      : request.kind === 'approve' ? await approvePlan(pinned, request)
+      : request.kind === 'approve' ? await approvePlan(pinned, request, sender.address)
         : await callPlan(pinned, request);
     const [checked, fees] = await Promise.all([check(pinned, sender.address, plan), feePerGas(pinned)]);
     const maxCost = checked.status === 'ok' ? amount(BigInt(checked.gasEstimate) * fees.max, chain.nativeCurrency.decimals) : undefined;
