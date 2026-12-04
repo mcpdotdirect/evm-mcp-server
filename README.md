@@ -55,6 +55,12 @@ Because this tool helps build payments, you can pin a specific version instead o
 - **You check before you approve.** Every prepared payment comes with the network, the amount and who it pays, in plain words, for you to match against what your wallet shows. If anything differs, reject it.
 - An approval that would let an app spend an **unlimited** amount of a token is refused unless you ask for it deliberately, because that is a common way wallets are drained. It offers the exact amount instead.
 
+## Signing in your browser (optional)
+
+On a computer, opening a wallet link from a chat app does not always work. If whoever set up the server turns on the review page (`EVM_REVIEW_PAGE=1`), your assistant can give you a link to a page on your own computer instead. Open it in the browser where your wallet extension lives, such as MetaMask. The page shows the warnings first, then the network, the amount and the full address of who gets paid or who may spend, and a button that asks your wallet to send it.
+
+What it does not do: it never sees your key, it never signs, and it never opens anything by itself. Your wallet still shows you the transaction and you still approve it there. The page works only on the computer running the server, serves that one transaction, and stops working after a few minutes or once it is used.
+
 ## What it looks like
 
 Here it is asked to let Uniswap's Permit2 contract spend unlimited USDC from `vitalik.eth`. It refuses an unlimited approval by default and offers the exact amount instead; confirm unlimited on purpose and this is what it prepares. The example runs from a shell with `evm-cli`, which wraps the same tools:

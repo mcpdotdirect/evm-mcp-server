@@ -1,6 +1,13 @@
 import { getSupportedChainCount, getSupportedNetworks, loadChainRegistry } from "../core/chains.js";
 import { redactedMessage, validateRpcOverrides } from "../core/rpc.js";
+import { setReviewPageProvider } from "../core/review-page.js";
 import { LEGACY_PROTOCOL_VERSION, MODERN_PROTOCOL_VERSION, SERVER_INFO } from "./protocol.js";
+import { createReviewPageServer } from "./review-page.js";
+
+/** True for EVM_REVIEW_PAGE set to 1, true, yes or on; anything else leaves the review page off. */
+function reviewPageEnabled(): boolean {
+  return /^(1|true|yes|on)$/i.test((process.env.EVM_REVIEW_PAGE ?? "").trim());
+}
 
 /**
  * Loads the chain registry and checks every EVM_RPC_<chainId>, so a broken EVM_CHAINS_FILE or
@@ -14,6 +21,11 @@ export function prepareStartup(transport: string): void {
   } catch (error) {
     console.error(`Failed to start: ${redactedMessage(error)}`);
     process.exit(1);
+  }
+  if (reviewPageEnabled()) {
+    // The listener starts only when prepare first serves a page, and binds loopback with a random port.
+    setReviewPageProvider(createReviewPageServer().publish);
+    console.error("Review page: on (prepare can return a loopback page to sign in a browser wallet)");
   }
   console.error(`EVM MCP Server v${SERVER_INFO.version} on ${transport}`);
   console.error(`Protocol: MCP ${MODERN_PROTOCOL_VERSION}, and ${LEGACY_PROTOCOL_VERSION} for older clients`);

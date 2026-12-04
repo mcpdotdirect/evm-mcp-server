@@ -10,6 +10,7 @@ import { decodedRevert, EvmError, toEvmError } from '../errors.js';
 import { verifiedFunctions } from '../explorers.js';
 import { amount, grouped, MAX_SYMBOL, onchainText, parseAmount, type ToolResult } from '../output.js';
 import { knownSpender, knownToken, shortAddress, spenderName, tokenName } from '../registry.js';
+import { getReviewPageProvider, type ReviewPageRequest } from '../review-page.js';
 import { defineTool, READ_ONLY } from '../tool.js';
 import { pinBlock, readEach, type Pinned } from './pinned.js';
 import { coerce, jsonValue, MAX_OUTPUT_BYTES, MAX_OUTPUT_ITEMS, parseFunction, type Cut, type TextView } from './read.js';
@@ -31,6 +32,9 @@ const input = z.object({
   confirmUnlimited: z.boolean().optional().describe(
     'approve and call: required to build an unlimited approval (amount "unlimited", or a setApprovalForAll that grants all). '
     + 'Without it, an unlimited request is refused with a plain error that offers the exact amount instead. Pass only when the person has knowingly chosen unlimited.'),
+  reviewPage: z.boolean().optional().describe(
+    'When true, and the operator has enabled the review page, also return a loopback link to a local page '
+    + 'that shows the same verify card and lets the person sign in their own browser wallet. Off by default; the server never holds a key.'),
 });
 type Input = z.infer<typeof input>;
 
@@ -578,12 +582,21 @@ function castCommand(pinned: Pinned, from: Address, plan: Plan): string {
   return parts.join(' ');
 }
 
+/** The full recipient or spender address a plan pays or authorizes, which the verify card shortens. */
+function counterparty(plan: Plan): ReviewPageRequest['counterparty'] {
+  const { recipient, spender } = plan.details;
+  if (typeof spender === 'string') return { label: 'Spender', address: spender };
+  if (typeof recipient === 'string') return { label: 'Recipient', address: recipient };
+  return undefined;
+}
+
 export const prepareTool = defineTool({
   name: 'prepare',
   title: 'Prepare transaction',
   description: 'Builds an unsigned transfer (native or ERC-20), an ERC-20 approval or a contract call for a person to approve in their own wallet, and never signs or sends. '
     + 'The summary is written for the person: it states any risk first in plain words, gives the amount in whole units with the token name, and ends with one next step, the EIP-681 link to open in their own wallet, next to a verify card of what the wallet should show. '
     + 'Hand the person that link (or, on a phone, a QR of it) and the verify card. Keep the base units, the cast command, the Safe file and the raw transaction, all in structuredContent, out of what you tell a non-technical person unless they ask for them. '
+    + 'With reviewPage true, on a server where the operator enabled it, the summary also gives a local page link: hand it to the person to open in the browser that has their wallet, as the signing step. '
     + 'An unlimited approval (amount "unlimited", or a setApprovalForAll that grants all) is refused unless confirmUnlimited is set, and the error offers the exact amount instead; other ways an allowance is granted, such as increaseAllowance, a Permit2 approve or a multicall, are flagged but not refused. '
     + "A token on Uniswap's list is named by its symbol; one that is not is flagged, and a spender on the curated list is named. Off mainnet, an ENS name resolves through its record for that chain. "
     + 'The gas estimate shows only whether it would error as of the latest block, not what it does, so present it as a check, never as a guarantee of safety. Nothing is signed or sent.',
@@ -610,6 +623,7 @@ export const prepareTool = defineTool({
     const senderShort = partyShort(sender);
     const effectLine = `${plan.effect.charAt(0).toUpperCase()}${plan.effect.slice(1)}, on ${chain.name}.`;
     const lines = [...plan.warnings, effectLine];
+    let reviewUrl: string | undefined;
     if (checked.status === 'ok') {
       const l1 = chain.sourceId ? ', plus a small fee to post it to Ethereum' : '';
       lines.push(
@@ -620,6 +634,28 @@ export const prepareTool = defineTool({
       );
       if (plan.eip681) lines.push(`To approve, open this link in the person's own wallet: ${plan.eip681}${plan.manual ? ` If it does not open, ${plan.manual}.` : ''}`);
       else if (plan.manual) lines.push(`To approve: ${plan.manual}.`);
+      // The review page is an alternative signing path: a local page that shows this same card and
+      // signs in the person's own browser wallet. It is built only when the person asks and the
+      // operator enabled it; the server never holds a key. A failure to build it never fails prepare.
+      if (request.reviewPage) {
+        const provider = getReviewPageProvider();
+        if (!provider) {
+          lines.push('A review page was requested, but it is not available here; the link above is the way to sign.');
+        } else {
+          try {
+            const review = await provider({
+              network: chain.name, chainId: chain.id, from: sender.address,
+              to: plan.to, data: plan.data, value: plan.value.toString(),
+              effect: plan.effect, card: plan.card, warnings: plan.warnings,
+              counterparty: counterparty(plan),
+            });
+            reviewUrl = review.url;
+            lines.push(`Or review and sign it in a browser wallet at this local page: ${reviewUrl}`);
+          } catch {
+            lines.push('A review page was requested, but it could not be started; the link above is the way to sign.');
+          }
+        }
+      }
     } else {
       lines.push(checked.status === 'insufficient funds'
         ? `This cannot be prepared to sign: the sending account does not have enough ${sym} on ${chain.name} to cover this and the network fee. Add a little ${sym} and try again.`
@@ -631,6 +667,7 @@ export const prepareTool = defineTool({
     const handoff = checked.status === 'ok'
       ? {
           ...(plan.eip681 ? { eip681: plan.eip681 } : {}),
+          ...(reviewUrl ? { reviewPage: reviewUrl } : {}),
           cast: castCommand(pinned, sender.address, plan),
           safeTransactionBuilder: safeBatch(pinned, sender.address, plan),
         }
