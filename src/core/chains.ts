@@ -32,7 +32,8 @@ import {
   aurora,
   canto,
   flowMainnet,
-  
+  xLayer,
+
   // Testnets
   sepolia,
   optimismSepolia,
@@ -57,7 +58,8 @@ import {
   goerli,
   holesky,
   flowTestnet,
-  filecoinCalibration
+  filecoinCalibration,
+  xLayerTestnet,
 } from 'viem/chains';
 
 // Default configuration values
@@ -97,7 +99,8 @@ export const chainMap: Record<number, Chain> = {
   1313161554: aurora,
   7700: canto,
   747: flowMainnet,
-  
+  196: xLayer,
+
   // Testnets
   11155111: sepolia,
   11155420: optimismSepolia,
@@ -123,6 +126,7 @@ export const chainMap: Record<number, Chain> = {
   17000: holesky,
   545: flowTestnet,
   314159: filecoinCalibration,
+  1952: xLayerTestnet,
 };
 
 // Map network names to chain IDs for easier reference
@@ -171,7 +175,8 @@ export const networkNameMap: Record<string, number> = {
   'aurora': 1313161554,
   'canto': 7700,
   'flow': 747,
-  
+  'xlayer': 196,
+
   // Testnets
   'sepolia': 11155111,
   'optimism-sepolia': 11155420,
@@ -217,6 +222,7 @@ export const networkNameMap: Record<string, number> = {
   'holesky': 17000,
   'flow-testnet': 545,
   'filecoin-calibration': 314159,
+  'xlayer-testnet': 1952,
 };
 
 // Map chain IDs to RPC URLs
@@ -253,7 +259,8 @@ export const rpcUrlMap: Record<number, string> = {
   1313161554: 'https://mainnet.aurora.dev',
   7700: 'https://canto.gravitychain.io',
   747: 'https://mainnet.evm.nodes.onflow.org',
-  
+  196: 'https://xlayerrpc.okx.com',
+
   // Testnets
   11155111: 'https://sepolia.drpc.org',
   11155420: 'https://sepolia.optimism.io',
@@ -279,6 +286,7 @@ export const rpcUrlMap: Record<number, string> = {
   17000: 'https://ethereum-holesky.publicnode.com',
   545: 'https://testnet.evm.nodes.onflow.org',
   314159: 'https://api.calibration.node.glif.io/rpc/v1',
+  1952: 'https://xlayertestrpc.okx.com',
 };
 
 /**
