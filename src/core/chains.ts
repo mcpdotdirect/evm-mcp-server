@@ -61,7 +61,6 @@ import {
 } from 'viem/chains';
 
 // Default configuration values
-export const DEFAULT_RPC_URL = 'https://eth.llamarpc.com';
 export const DEFAULT_CHAIN_ID = 1;
 
 // Map chain IDs to chains
@@ -286,6 +285,7 @@ export const rpcUrlMap: Record<number, string> = {
  * Resolves a chain identifier (number or string) to a chain ID
  * @param chainIdentifier Chain ID (number) or network name (string)
  * @returns The resolved chain ID
+ * @throws Error if the network name is not recognised (unknown names never fall back to mainnet)
  */
 export function resolveChainId(chainIdentifier: number | string): number {
   if (typeof chainIdentifier === 'number') {
@@ -301,49 +301,57 @@ export function resolveChainId(chainIdentifier: number | string): number {
     return chainId;
   }
   
-  // Try parsing as a number
-  const parsedId = parseInt(networkName);
-  if (!isNaN(parsedId)) {
-    return parsedId;
+  // A numeric chain ID is passed through as-is
+  if (/^\d+$/.test(networkName)) {
+    return parseInt(networkName, 10);
   }
-  
-  // Default to mainnet if not found
-  return DEFAULT_CHAIN_ID;
+
+  // Never fall back to mainnet: a typo must not silently become Ethereum
+  throw new Error(`Unsupported network: ${chainIdentifier}`);
 }
 
 /**
  * Returns the chain configuration for the specified chain ID or network name
  * @param chainIdentifier Chain ID (number) or network name (string)
  * @returns The chain configuration
- * @throws Error if the network is not supported (when string is provided)
+ * @throws Error if the network is not supported
  */
 export function getChain(chainIdentifier: number | string = DEFAULT_CHAIN_ID): Chain {
   if (typeof chainIdentifier === 'string') {
     const networkName = chainIdentifier.toLowerCase();
     // Try to get from direct network name mapping first
-    if (networkNameMap[networkName]) {
-      return chainMap[networkNameMap[networkName]] || mainnet;
+    const chainId = networkNameMap[networkName];
+    const chain = chainId !== undefined ? chainMap[chainId] : undefined;
+    if (!chain) {
+      throw new Error(`Unsupported network: ${chainIdentifier}`);
     }
-    
-    // If not found, throw an error
+    return chain;
+  }
+
+  // If it's a number, return the chain from chainMap
+  const chain = chainMap[chainIdentifier];
+  if (!chain) {
     throw new Error(`Unsupported network: ${chainIdentifier}`);
   }
-  
-  // If it's a number, return the chain from chainMap
-  return chainMap[chainIdentifier] || mainnet;
+  return chain;
 }
 
 /**
  * Gets the appropriate RPC URL for the specified chain ID or network name
  * @param chainIdentifier Chain ID (number) or network name (string)
  * @returns The RPC URL for the specified chain
+ * @throws Error if the network is not supported
  */
 export function getRpcUrl(chainIdentifier: number | string = DEFAULT_CHAIN_ID): string {
   const chainId = typeof chainIdentifier === 'string' 
     ? resolveChainId(chainIdentifier) 
     : chainIdentifier;
     
-  return rpcUrlMap[chainId] || DEFAULT_RPC_URL;
+  const rpcUrl = rpcUrlMap[chainId];
+  if (!rpcUrl) {
+    throw new Error(`Unsupported network: ${chainIdentifier}`);
+  }
+  return rpcUrl;
 }
 
 /**

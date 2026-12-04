@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getSupportedNetworks, getRpcUrl } from "./chains.js";
 import * as services from "./services/index.js";
+import { isSigningEnabled, signingDisabledResult, SIGNING_DESCRIPTION_NOTE } from "./signing.js";
 import { type Address, type Hex, type Hash } from 'viem';
 import { normalize } from 'viem/ens';
 
@@ -753,7 +754,7 @@ export function registerEVMTools(server: McpServer) {
   server.registerTool(
     "write_contract",
     {
-      description: "Execute state-changing functions on a smart contract. Automatically fetches ABI from block explorer if not provided (requires ETHERSCAN_API_KEY). Use this to call any write function on verified contracts. Requires wallet to be configured (via private key or mnemonic).",
+      description: "Execute state-changing functions on a smart contract. Automatically fetches ABI from block explorer if not provided (requires ETHERSCAN_API_KEY). Use this to call any write function on verified contracts. Requires wallet to be configured (via private key or mnemonic)." + SIGNING_DESCRIPTION_NOTE,
       inputSchema: {
         contractAddress: z.string().describe("The contract address"),
         functionName: z.string().describe("Function name to call (e.g., 'mint', 'swap', 'stake', 'approve')"),
@@ -771,6 +772,7 @@ export function registerEVMTools(server: McpServer) {
       }
     },
     async ({ contractAddress, functionName, args = [], value, abiJson, network = "ethereum" }) => {
+      if (!isSigningEnabled()) return signingDisabledResult("write_contract");
       try {
         const privateKey = getConfiguredPrivateKey();
         const senderAddress = getWalletAddressFromKey();
@@ -994,7 +996,7 @@ export function registerEVMTools(server: McpServer) {
   server.registerTool(
     "transfer_native",
     {
-      description: "Transfer native tokens (ETH, MATIC, etc.) to an address. Uses the configured wallet.",
+      description: "Transfer native tokens (ETH, MATIC, etc.) to an address. Uses the configured wallet." + SIGNING_DESCRIPTION_NOTE,
       inputSchema: {
         to: z.string().describe("Recipient address or ENS name"),
         amount: z.string().describe("Amount to send in ether (e.g., '0.5' for 0.5 ETH)"),
@@ -1009,6 +1011,7 @@ export function registerEVMTools(server: McpServer) {
       }
     },
     async ({ to, amount, network = "ethereum" }) => {
+      if (!isSigningEnabled()) return signingDisabledResult("transfer_native");
       try {
         const privateKey = getConfiguredPrivateKey();
         const senderAddress = getWalletAddressFromKey();
@@ -1038,7 +1041,7 @@ export function registerEVMTools(server: McpServer) {
   server.registerTool(
     "transfer_erc20",
     {
-      description: "Transfer ERC20 tokens to an address. Uses the configured wallet.",
+      description: "Transfer ERC20 tokens to an address. Uses the configured wallet." + SIGNING_DESCRIPTION_NOTE,
       inputSchema: {
         tokenAddress: z.string().describe("The ERC20 token contract address"),
         to: z.string().describe("Recipient address or ENS name"),
@@ -1054,6 +1057,7 @@ export function registerEVMTools(server: McpServer) {
       }
     },
     async ({ tokenAddress, to, amount, network = "ethereum" }) => {
+      if (!isSigningEnabled()) return signingDisabledResult("transfer_erc20");
       try {
         const privateKey = getConfiguredPrivateKey();
         const senderAddress = getWalletAddressFromKey();
@@ -1086,7 +1090,7 @@ export function registerEVMTools(server: McpServer) {
   server.registerTool(
     "approve_token_spending",
     {
-      description: "Approve a spender (contract) to spend tokens on your behalf. Required before interacting with DEXes, lending protocols, etc.",
+      description: "Approve a spender (contract) to spend tokens on your behalf. Required before interacting with DEXes, lending protocols, etc." + SIGNING_DESCRIPTION_NOTE,
       inputSchema: {
         tokenAddress: z.string().describe("The ERC20 token contract address"),
         spenderAddress: z.string().describe("The address that will be allowed to spend tokens (usually a contract)"),
@@ -1102,6 +1106,7 @@ export function registerEVMTools(server: McpServer) {
       }
     },
     async ({ tokenAddress, spenderAddress, amount, network = "ethereum" }) => {
+      if (!isSigningEnabled()) return signingDisabledResult("approve_token_spending");
       try {
         const privateKey = getConfiguredPrivateKey();
         const senderAddress = getWalletAddressFromKey();
@@ -1222,7 +1227,7 @@ export function registerEVMTools(server: McpServer) {
   server.registerTool(
     "sign_message",
     {
-      description: "Sign an arbitrary message using the configured wallet. Useful for authentication (SIWE), meta-transactions, and off-chain signatures. The signature can be verified on-chain or off-chain.",
+      description: "Sign an arbitrary message using the configured wallet. Useful for authentication (SIWE), meta-transactions, and off-chain signatures. The signature can be verified on-chain or off-chain." + SIGNING_DESCRIPTION_NOTE,
       inputSchema: {
         message: z.string().describe("The message to sign (plain text or hex-encoded data)")
       },
@@ -1235,6 +1240,7 @@ export function registerEVMTools(server: McpServer) {
       }
     },
     async ({ message }) => {
+      if (!isSigningEnabled()) return signingDisabledResult("sign_message");
       try {
         const senderAddress = getWalletAddressFromKey();
         const signature = await services.signMessage(message);
@@ -1261,7 +1267,7 @@ export function registerEVMTools(server: McpServer) {
   server.registerTool(
     "sign_typed_data",
     {
-      description: "Sign structured data (EIP-712) using the configured wallet. Used for gasless transactions, meta-transactions, permit signatures, and protocol-specific signatures. The signature follows the EIP-712 standard.",
+      description: "Sign structured data (EIP-712) using the configured wallet. Used for gasless transactions, meta-transactions, permit signatures, and protocol-specific signatures. The signature follows the EIP-712 standard." + SIGNING_DESCRIPTION_NOTE,
       inputSchema: {
         domainJson: z.string().describe("EIP-712 domain as JSON string with fields: name, version, chainId, verifyingContract, salt (all optional)"),
         typesJson: z.string().describe("EIP-712 types definition as JSON string (exclude EIP712Domain type - it's added automatically)"),
@@ -1277,6 +1283,7 @@ export function registerEVMTools(server: McpServer) {
       }
     },
     async ({ domainJson, typesJson, primaryType, messageJson }) => {
+      if (!isSigningEnabled()) return signingDisabledResult("sign_typed_data");
       try {
         const senderAddress = getWalletAddressFromKey();
 

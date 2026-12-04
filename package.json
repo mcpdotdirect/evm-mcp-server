@@ -2,7 +2,7 @@
   "name": "@mcpdotdirect/evm-mcp-server",
   "module": "src/index.ts",
   "type": "module",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "description": "MCP server for interacting with EVM-compatible blockchains - supports 22 tools and 10 prompts across 60+ networks",
   "bin": {
     "evm-mcp-server": "./bin/cli.js"
@@ -16,6 +16,7 @@
   ],
   "scripts": {
     "start": "bun run src/index.ts",
+    "test": "bun test",
     "build": "bun build src/index.ts --outdir build --target node",
     "build:http": "bun build src/server/http-server.ts --outdir build --target node --outfile http-server.js",
     "dev": "bun --watch src/index.ts",

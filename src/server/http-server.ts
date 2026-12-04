@@ -3,15 +3,35 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import startServer from "./server.js";
 import express, { Request, Response } from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { buildAllowedHostnames, DEFAULT_HOST, hostOriginGuard, isLoopbackHost } from "./security.js";
+import { isSigningEnabled } from "../core/signing.js";
 
 // Environment variables
 const PORT = parseInt(process.env.MCP_PORT || "3001", 10);
-const HOST = process.env.MCP_HOST || "0.0.0.0";
+const HOST = process.env.MCP_HOST || DEFAULT_HOST;
+const ALLOWED_HOSTNAMES = buildAllowedHostnames(HOST, process.env.MCP_ALLOWED_HOSTS);
 
 console.error(`Configured to listen on ${HOST}:${PORT}`);
 
+if (!isLoopbackHost(HOST)) {
+  console.error([
+    "",
+    "!".repeat(78),
+    `WARNING: MCP_HOST=${HOST} exposes this server beyond localhost.`,
+    "The HTTP transport has NO authentication. Anyone who can reach this port can call every tool.",
+    isSigningEnabled()
+      ? "Signing is ENABLED, so they can sign messages and move funds from the configured wallet."
+      : "Signing is disabled. If you enable it, they can also sign messages and move funds from the configured wallet.",
+    "Never expose HTTP mode on a public or shared network. Put it behind an authenticating proxy instead.",
+    `Accepted Host/Origin hostnames: ${Array.from(ALLOWED_HOSTNAMES).join(", ")} (extend with MCP_ALLOWED_HOSTS)`,
+    "!".repeat(78),
+    ""
+  ].join("\n"));
+}
+
 // Setup Express
 const app = express();
+app.use(hostOriginGuard(ALLOWED_HOSTNAMES)); // Reject DNS-rebinding and cross-site requests
 app.use(express.json({ limit: '10mb' })); // Prevent DoS attacks with huge payloads
 
 // Track active transports by session ID with cleanup
@@ -157,8 +177,7 @@ app.get("/health", (_req: Request, res: Response) => {
   res.status(200).json({
     status: "ok",
     server: server ? "initialized" : "initializing",
-    activeSessions: transports.size,
-    sessionIds: Array.from(transports.keys())
+    activeSessions: transports.size
   });
 });
 

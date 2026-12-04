@@ -1,3 +1,25 @@
+## [2.0.5](https://github.com/mcpdotdirect/evm-mcp-server/compare/v2.0.4...v2.0.5) (2026-12-03)
+
+Security release. Upgrading changes default behaviour, so read the first section before updating a working setup.
+
+### Behaviour changes
+
+* **Signing and sending tools are off by default.** `transfer_native`, `transfer_erc20`, `approve_token_spending`, `write_contract`, `sign_message` and `sign_typed_data` now return an error naming `EVM_MCP_ENABLE_SIGNING` unless the server starts with `EVM_MCP_ENABLE_SIGNING=1`. This applies to stdio and HTTP alike. Read-only tools are unaffected.
+* **The HTTP server binds `127.0.0.1` by default** instead of `0.0.0.0`. Set `MCP_HOST` to bind elsewhere; the server then logs a warning that it is exposed without authentication.
+* **The HTTP server validates `Host` and `Origin`** on every request and answers 403 unless the hostname is a localhost name, the specific `MCP_HOST`, or listed in the new `MCP_ALLOWED_HOSTS`. This blocks DNS-rebinding and cross-site requests from a browser.
+* **Unknown network names are an error.** A misspelled or unlisted network name used to resolve to Ethereum mainnet, so `get_contract_abi` could return mainnet's ABI for the wrong chain. It now fails with an error naming the unsupported network. Numeric chain ids are still passed through as before.
+
+### Bug Fixes
+
+* `/health` no longer returns active session ids.
+* `getChain` and `getRpcUrl` throw for an unknown chain id instead of returning mainnet's chain or RPC URL.
+
+### Tests
+
+* Add a `bun test` suite covering each fix, including replays of the open-wallet and DNS-rebinding reproductions from the security audit.
+
+
+
 ## [2.0.4](https://github.com/mcpdotdirect/evm-mcp-server/compare/v2.0.3...v2.0.4) (2025-11-26)
 
 
