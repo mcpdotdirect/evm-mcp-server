@@ -1,13 +1,13 @@
 /**
- * Prepares a release for review: bumps package.json, regenerates CHANGELOG.md and writes
+ * Prepares a release for review: bumps package.json, adds the new section to CHANGELOG.md and writes
  * RELEASE_NOTES.md from the conventional commits since the last tag.
  *
  *   bun run release:prepare <patch|minor|major|x.y.z>
  *
  * Commit the result on a branch and open a PR. After it merges, tag the merge commit
- * with v<version> and push the tag; the release workflow publishes from that tag.
+ * with an annotated v<version> tag and push it; the release workflow publishes from that tag.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/;
 const BUMPS = ["patch", "minor", "major"] as const;
@@ -47,13 +47,32 @@ export function setVersion(pkgText: string, current: string, version: string): s
   return pkgText.replace(line, `"version": "${version}"`);
 }
 
-function run(cmd: string[]): string {
-  const result = Bun.spawnSync(cmd, { stdout: "pipe", stderr: "inherit" });
+/**
+ * The changelog is generated from the commits since tag v<current>, so that tag must exist
+ * locally (a stale clone would silently drop the last release), and v<version> must not.
+ */
+export function checkTags(current: string, version: string, hasTag: (tag: string) => boolean): void {
+  if (!hasTag(`v${current}`)) {
+    throw new Error(`Tag v${current} is missing locally, so the changelog would pick up the wrong commits. Run git fetch --tags and try again.`);
+  }
+  if (hasTag(`v${version}`)) {
+    throw new Error(`Tag v${version} already exists. Pick a version that hasn't been released.`);
+  }
+}
+
+function run(cmd: string[], stdout: "pipe" | "inherit" = "pipe"): string {
+  const result = Bun.spawnSync(cmd, { stdout, stderr: "inherit" });
   if (result.exitCode !== 0) {
     throw new Error(`${cmd.join(" ")} failed with exit code ${result.exitCode}`);
   }
-  return result.stdout.toString().trim();
+  return result.stdout ? result.stdout.toString().trim() : "";
 }
+
+function hasLocalTag(tag: string): boolean {
+  return Bun.spawnSync(["git", "rev-parse", "-q", "--verify", `refs/tags/${tag}`], { stdout: "ignore" }).exitCode === 0;
+}
+
+const RELEASE_FILES = ["package.json", "CHANGELOG.md", "RELEASE_NOTES.md"];
 
 function main() {
   const request = process.argv[2];
@@ -68,17 +87,26 @@ function main() {
   const current = JSON.parse(pkgText).version as string;
   const version = nextVersion(current, request);
   const updated = setVersion(pkgText, current, version);
+  checkTags(current, version, hasLocalTag);
 
+  const originals = new Map(RELEASE_FILES.map((file) => [file, existsSync(file) ? readFileSync(file, "utf8") : undefined]));
   try {
     writeFileSync("package.json", updated);
-    run(["bun", "run", "changelog"]);
-    run(["bun", "run", "changelog:latest"]);
+    run(["bun", "run", "changelog"], "inherit");
+    run(["bun", "run", "changelog:latest"], "inherit");
     const notesHeader = readFileSync("RELEASE_NOTES.md", "utf8").split("\n")[0];
     if (!notesHeader.includes(`[${version}]`)) {
       throw new Error(`RELEASE_NOTES.md does not start with a section for ${version}. Check the conventional-changelog output above.`);
     }
   } catch (error) {
-    throw new Error(`${error instanceof Error ? error.message : error}\nUndo with: git checkout -- package.json CHANGELOG.md RELEASE_NOTES.md (or rm RELEASE_NOTES.md if it is new)`);
+    for (const [file, text] of originals) {
+      if (text === undefined) {
+        rmSync(file, { force: true });
+      } else {
+        writeFileSync(file, text);
+      }
+    }
+    throw new Error(`${error instanceof Error ? error.message : error}\nRestored ${RELEASE_FILES.join(", ")} to how they were.`);
   }
 
   console.log(`Prepared v${version} (was ${current}). Next:
@@ -89,7 +117,8 @@ function main() {
 Then open a PR, check CHANGELOG.md and RELEASE_NOTES.md, and merge it.
 After the merge, tag the release PR's merge commit (origin/main, if nothing merged after it):
   git fetch origin
-  git tag v${version} <merge commit> && git push origin v${version}`);
+  git tag -a v${version} <merge commit> -m "Release v${version}" && git push origin v${version}
+Only repository admins can push v* tags.`);
 }
 
 if (import.meta.main) {
