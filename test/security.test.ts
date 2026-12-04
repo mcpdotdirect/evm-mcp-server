@@ -9,7 +9,7 @@ import {
   rawHeaderValues,
   resolveBindHost,
   validateRequestHeaders,
-} from "../src/server/security.js";
+} from "../src/mcp/security.js";
 
 describe("isLoopbackHost", () => {
   test("recognises loopback names and addresses", () => {

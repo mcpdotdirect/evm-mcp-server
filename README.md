@@ -634,25 +634,19 @@ This server can act with real funds. When `EVM_PRIVATE_KEY` or `EVM_MNEMONIC` is
 ```
 mcp-evm-server/
 ├── src/
-│   ├── index.ts                # Main stdio server entry point
-│   ├── server/                 # Server-related files
-│   │   ├── http-server.ts      # HTTP server with SSE
-│   │   └── server.ts           # General server setup
-│   ├── core/
-│   │   ├── chains.ts           # Chain definitions and utilities
-│   │   ├── resources.ts        # MCP resources implementation
-│   │   ├── tools.ts            # MCP tools implementation
-│   │   ├── prompts.ts          # MCP prompts implementation
-│   │   └── services/           # Core blockchain services
-│   │       ├── index.ts        # Operation exports
-│   │       ├── balance.ts      # Balance services
-│   │       ├── transfer.ts     # Token transfer services
-│   │       ├── utils.ts        # Utility functions
-│   │       ├── tokens.ts       # Token metadata services
-│   │       ├── contracts.ts    # Contract interactions
-│   │       ├── transactions.ts # Transaction services
-│   │       └── blocks.ts       # Block services
-│   │       └── clients.ts      # RPC client utilities
+│   ├── index.ts                # Stdio entry point
+│   ├── mcp/                    # MCP layer: registers core functions as tools
+│   │   ├── server.ts           # Server setup
+│   │   ├── http-server.ts      # Streamable HTTP transport
+│   │   ├── security.ts         # Host and Origin checks for HTTP
+│   │   ├── tools.ts            # MCP tools
+│   │   ├── resources.ts        # MCP resources
+│   │   ├── prompts.ts          # MCP prompts
+│   │   └── signing.ts          # Signing-disabled messages for clients
+│   └── core/                   # Plain functions, no MCP imports
+│       ├── chains.ts           # Chain definitions and utilities
+│       ├── signing.ts          # The signing opt-in gate
+│       └── services/           # Blockchain services (balances, tokens, contracts, ...)
 ├── package.json
 ├── tsconfig.json
 └── README.md
@@ -663,10 +657,10 @@ mcp-evm-server/
 To modify or extend the server:
 
 1. Add new services in the appropriate file under `src/core/services/`
-2. Register new tools in `src/core/tools.ts`
-3. Register new resources in `src/core/resources.ts`
+2. Register new tools in `src/mcp/tools.ts`
+3. Register new resources in `src/mcp/resources.ts`
 4. Add new network support in `src/core/chains.ts`
-5. To change server configuration, edit the hardcoded values in `src/server/http-server.ts`
+5. To change server configuration, edit the hardcoded values in `src/mcp/http-server.ts`
 
 ## 📄 License
 

@@ -3,7 +3,7 @@ import { connect, createServer } from "node:net";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { registerEVMTools } from "../src/core/tools.js";
+import { registerEVMTools } from "../src/mcp/tools.js";
 
 // anvil's well-known account #0. Throwaway test key, never funded on a live network.
 export const ANVIL_KEY = "0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -67,7 +67,7 @@ export function nodeBundle(): Promise<string> {
 /** Spawns the HTTP server on a free port: the TypeScript source under Bun, or the built bundle under Node. */
 async function spawnServer(env: Record<string, string>, runtime: Runtime) {
   const port = await freePort();
-  const command = runtime === "bun" ? ["bun", "run", "src/server/http-server.ts"] : ["node", await nodeBundle()];
+  const command = runtime === "bun" ? ["bun", "run", "src/mcp/http-server.ts"] : ["node", await nodeBundle()];
   const proc = Bun.spawn(command, {
     env: { PATH: process.env.PATH ?? "", MCP_PORT: String(port), ...env },
     stdout: "ignore",

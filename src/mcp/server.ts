@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { registerEVMResources } from "../core/resources.js";
-import { registerEVMTools } from "../core/tools.js";
-import { registerEVMPrompts } from "../core/prompts.js";
+import { registerEVMResources } from "./resources.js";
+import { registerEVMTools } from "./tools.js";
+import { registerEVMPrompts } from "./prompts.js";
 import { getSupportedNetworks } from "../core/chains.js";
 import { isSigningEnabled, SIGNING_FLAG } from "../core/signing.js";
 
