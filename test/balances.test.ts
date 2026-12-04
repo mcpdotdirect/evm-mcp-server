@@ -49,9 +49,9 @@ describe("balances", () => {
     });
     expect(result.summary).toBe([
       `${OWNER} at block 10,000 on Base holds 2 ETH.`,
-      `"USDC" (${USDC}): 1,234.56789.`,
-      `"WETH" (${WETH}): 0.5.`,
-      `unnamed token (${NOT_TOKEN}): does not answer as an ERC-20 token.`,
+      `"USDC" (unverified, 0x333333...3333): 1,234.56789.`,
+      `"WETH" (unverified, 0x444444...4444): 0.5.`,
+      `an unnamed token (0x555555...5555): does not answer as an ERC-20 token.`,
     ].join("\n"));
     expect(result.meta).toMatchObject({ chainId: 8453, blockNumber: "10000" });
   });
@@ -79,8 +79,8 @@ describe("balances", () => {
         { allowance: { formatted: "1", unlimited: false } },
       ],
     });
-    expect(result.summary).toContain(`"USDC" (${USDC}): 1,234.56789; ${SPENDER} may spend an unlimited amount.`);
-    expect(result.summary).toContain(`"WETH" (${WETH}): 0.5; ${SPENDER} may spend 1.`);
+    expect(result.summary).toContain(`"USDC" (unverified, 0x333333...3333): 1,234.56789; warning: ${SPENDER} may already spend an unlimited amount of this token, a standing permission worth reviewing.`);
+    expect(result.summary).toContain(`"WETH" (unverified, 0x444444...4444): 0.5; ${SPENDER} may spend 1.`);
   });
 
   test("an allowance that does not answer is said, not read as none", async () => {
@@ -88,7 +88,7 @@ describe("balances", () => {
     fakeChain({ calls: { [USDC]: { abi: noAllowance, handle: (name) => (name === "decimals" ? 6 : name === "symbol" ? "USDC" : 5n) } }, blockNumber: LATER });
     const result = await balancesTool.run({ chain: "base", owner: OWNER, tokens: [USDC], spender: SPENDER });
     expect(result.data).toMatchObject({ tokens: [{ symbol: "USDC", balance: { raw: "5" }, allowance: null }] });
-    expect(result.summary).toContain(`"USDC" (${USDC}): 0.000005; allowance() did not answer for ${SPENDER}.`);
+    expect(result.summary).toContain(`"USDC" (unverified, 0x333333...3333): 0.000005; allowance() did not answer for ${SPENDER}.`);
   });
 
   test("a batch where every call reverts is checked one call at a time", async () => {

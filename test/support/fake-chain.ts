@@ -48,8 +48,13 @@ export interface FakeChain {
 /** A revert as a node reports it: JSON-RPC error 3, which viem does not retry. */
 const revert = (data: Hex = "0x") => new RpcRequestError({ body: {}, error: { code: 3, message: "execution reverted", data }, url: "http://127.0.0.1" });
 
+/** Lower-cases the address keys of a record, so a test may key by a checksummed address. */
+const lowerKeys = <T>(map: Record<string, T> | undefined): Record<string, T> | undefined =>
+  map && Object.fromEntries(Object.entries(map).map(([k, v]) => [k.toLowerCase(), v]));
+
 /** Installs the fake for every chain, and returns the eth_call targets it saw, in order. */
 export function fakeChain(chain: FakeChain): string[] {
+  chain = { ...chain, code: lowerKeys(chain.code), storage: lowerKeys(chain.storage), balances: lowerKeys(chain.balances), calls: lowerKeys(chain.calls), transactions: lowerKeys(chain.transactions) };
   const seen: string[] = [];
   const answer = (to: string, data: Hex): Hex => {
     const contract = chain.calls?.[to.toLowerCase()];

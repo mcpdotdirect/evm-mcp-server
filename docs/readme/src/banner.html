@@ -1,0 +1,102 @@
+<!doctype html>
+<!--
+  Source for docs/readme/banner.png (the README banner, also the GitHub social preview).
+  Design canvas is 1280x640; rendered to PNG at 2x with Playwright headless Chromium.
+  Regenerate with docs/readme/src/render.mjs. No external assets, system fonts only.
+
+  On-brand with mcp.direct: pure near-black, the pixel "mcp" wordmark (redrawn as SVG
+  rects from the org mark), the terminal.css monospace stack, and the site palette
+  (white #fff, grey #a3abba, blue #62c4ff, pink #ff3c74). No grid, no glow, no green.
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      :root {
+        --bg: #0b0b0b;        /* near-black: the org mark sits on this; the site is #000 */
+        --ink: #ffffff;       /* terminal.css --font-color */
+        --dim: #a3abba;       /* terminal.css --secondary-color */
+        --rule: #4a4a4a;      /* terminal.css --primary-color (borders) */
+        --blue: #62c4ff;      /* terminal.css --progress-bar-fill (the one accent) */
+        --mono: "Menlo", "Monaco", "Lucida Console", "Liberation Mono",
+                "DejaVu Sans Mono", "Bitstream Vera Sans Mono", "Courier New", monospace;
+      }
+      * { margin: 0; padding: 0; box-sizing: border-box; }
+      html, body { width: 1280px; height: 640px; }
+      body {
+        background: var(--bg);
+        color: var(--ink);
+        font-family: var(--mono);
+        -webkit-font-smoothing: antialiased;
+        overflow: hidden;
+      }
+      .wrap {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0;
+      }
+      /* The pixel "mcp" mark, white, redrawn as rects. */
+      .mark { width: 232px; height: auto; display: block; }
+      .name {
+        margin-top: 52px;
+        font-size: 66px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        color: var(--ink);
+      }
+      .tagline {
+        margin-top: 26px;
+        font-size: 25px;
+        font-weight: 400;
+        color: var(--dim);
+        letter-spacing: 0.005em;
+      }
+      .tagline b { color: var(--ink); font-weight: 700; }
+      .tagline .dot { color: var(--rule); padding: 0 12px; }
+      .rule {
+        margin: 44px 0 28px;
+        width: 148px;
+        height: 1px;
+        background: var(--rule);
+        border: 0;
+      }
+      .cmd {
+        font-size: 21px;
+        color: var(--dim);
+        letter-spacing: 0.01em;
+      }
+      .cmd .prompt { color: var(--blue); margin-right: 14px; }
+      .cmd .pkg { color: var(--ink); }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <svg class="mark" viewBox="0 0 93 30" fill="#ffffff" shape-rendering="crispEdges" aria-label="mcp">
+        <!-- m -->
+        <rect x="0"  y="0"  width="36" height="6"/>
+        <rect x="0"  y="6"  width="12" height="18"/>
+        <rect x="18" y="6"  width="6"  height="18"/>
+        <rect x="30" y="6"  width="6"  height="18"/>
+        <!-- c -->
+        <rect x="41" y="0"  width="23" height="6"/>
+        <rect x="41" y="0"  width="11" height="24"/>
+        <rect x="41" y="18" width="23" height="6"/>
+        <!-- p -->
+        <rect x="69" y="0"  width="12" height="30"/>
+        <rect x="69" y="0"  width="24" height="6"/>
+        <rect x="87" y="6"  width="6"  height="12"/>
+        <rect x="69" y="18" width="24" height="6"/>
+      </svg>
+      <div class="name">evm-mcp-server</div>
+      <p class="tagline">
+        reads evm chains<span class="dot">·</span>prepares transactions<span class="dot">·</span><b>never signs</b>
+      </p>
+      <hr class="rule" />
+      <div class="cmd"><span class="prompt">$</span>npx <span class="pkg">@mcpdotdirect/evm-mcp-server</span></div>
+    </div>
+  </body>
+</html>

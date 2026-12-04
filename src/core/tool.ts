@@ -28,3 +28,6 @@ export interface ToolDefinition<Input extends z.ZodObject = z.ZodObject, Data ex
 export function defineTool<Input extends z.ZodObject, Data extends object>(tool: ToolDefinition<Input, Data>): ToolDefinition<Input, Data> {
   return tool;
 }
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type AnyTool = ToolDefinition<any, any>;

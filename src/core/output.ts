@@ -5,7 +5,7 @@
  * strings) is written by whoever deployed the contract, so it passes through `onchainText`
  * before it reaches either.
  */
-import { formatUnits, getAddress, maxUint256, parseUnits, type Address } from 'viem';
+import { formatUnits, maxUint256, parseUnits } from 'viem';
 import { EvmError } from './errors.js';
 
 /** Where an answer came from: the chain, the block it was read at, the endpoints and any other source. */
@@ -72,37 +72,38 @@ export function parseAmount(value: string, decimals: number): bigint {
 
 export const MAX_ONCHAIN_TEXT = 256;
 
+/**
+ * A token symbol shown inline in a summary is capped much shorter than a general string: a real
+ * symbol is a handful of characters, so a long one is a lookalike or an injection payload and is
+ * truncated before it reaches the person. The full value stays in structuredContent.
+ */
+export const MAX_SYMBOL = 24;
+
 // Controls, format characters (bidi overrides and isolates, zero-width, soft hyphen, tag
 // characters), line and paragraph separators, and lone surrogates.
 const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu;
 
 /**
  * Makes onchain text safe to show: invisible and control characters are removed, whitespace
- * runs become one space, quotes and backslashes are escaped, and the result is at most 256
- * characters, cut with an explicit marker and never inside an escape.
+ * runs become one space, quotes and backslashes are escaped, and the result is at most `max`
+ * characters (256 by default), cut with an explicit marker and never inside an escape.
  */
-export function onchainText(value: unknown): string {
+export function onchainText(value: unknown, max = MAX_ONCHAIN_TEXT): string {
   if (value === null || value === undefined) return '';
   const visible = String(value).replace(UNSAFE, ' ').replace(/\s+/g, ' ').trim();
   const tokens = [...visible].map(char => (char === '\\' || char === '"' ? `\\${char}` : char));
   const length = (parts: string[]) => parts.reduce((sum, part) => sum + [...part].length, 0);
-  if (length(tokens) <= MAX_ONCHAIN_TEXT) return tokens.join('');
+  if (length(tokens) <= max) return tokens.join('');
   const marker = ' [truncated]';
   const kept: string[] = [];
   let used = 0;
   for (const token of tokens) {
     const size = [...token].length;
-    if (used + size > MAX_ONCHAIN_TEXT - marker.length) break;
+    if (used + size > max - marker.length) break;
     kept.push(token);
     used += size;
   }
   return `${kept.join('')}${marker}`;
-}
-
-/** A token's symbol, sanitized, always next to its checksummed address. */
-export function tokenLabel(symbol: unknown, address: Address): string {
-  const safe = onchainText(symbol);
-  return `${safe ? `"${safe}"` : 'unnamed token'} (${getAddress(address)})`;
 }
 
 export const DEFAULT_LIMIT = 50;

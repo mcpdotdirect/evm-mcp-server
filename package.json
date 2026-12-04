@@ -5,9 +5,18 @@
   "version": "2.0.4",
   "description": "MCP server for reading EVM chains: balances, tokens, transactions, contracts and ENS across hundreds of EVM chains",
   "bin": {
-    "evm-mcp-server": "./bin/cli.js"
+    "evm-mcp-server": "./bin/cli.js",
+    "evm-cli": "./bin/evm-cli.js"
   },
   "main": "build/index.js",
+  "exports": {
+    ".": "./build/index.js",
+    "./core": {
+      "types": "./build/types/core/index.d.ts",
+      "import": "./build/core.js"
+    },
+    "./package.json": "./package.json"
+  },
   "files": [
     "build/",
     "bin/",
@@ -18,8 +27,10 @@
     "start": "bun run src/index.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "build": "bun build src/index.ts --outdir build --target node",
+    "build": "bun build src/index.ts --outdir build --target node && bun run build:cli && bun run build:core",
     "build:http": "bun build src/mcp/http-server.ts --outdir build --target node --outfile http-server.js",
+    "build:cli": "bun build src/cli/main.ts --target node --outfile build/cli.js",
+    "build:core": "bun build src/core/index.ts --target node --packages external --outfile build/core.js && tsc -p tsconfig.build.json",
     "dev": "bun --watch src/index.ts",
     "start:http": "bun run src/mcp/http-server.ts",
     "dev:http": "bun --watch src/mcp/http-server.ts",

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { BlockNotFoundError, ContractFunctionRevertedError, createPublicClient, custom, encodeErrorResult, erc20Abi, HttpRequestError, parseAbi, RpcRequestError } from "viem";
 import { base } from "viem/chains";
 import { decodedRevert, EvmError, toEvmError, toolErrorData } from "../src/core/errors.js";
-import { amount, MAX_ONCHAIN_TEXT, onchainText, paginate, parseAmount, tokenLabel } from "../src/core/output.js";
+import { amount, MAX_ONCHAIN_TEXT, onchainText, paginate, parseAmount } from "../src/core/output.js";
 
 const ch = (...codes: number[]) => String.fromCodePoint(...codes);
 const RLO = ch(0x202e);
@@ -51,10 +51,6 @@ describe("onchain text", () => {
     expect(emoji.replace(" [truncated]", "").split(smile).join("")).toBe("");
   });
 
-  test("a token symbol always sits next to its checksummed address", () => {
-    expect(tokenLabel(`USDC${RLO}`, "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913")).toBe(`${QUOTE}USDC${QUOTE} (0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913)`);
-    expect(tokenLabel("", "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913")).toBe("unnamed token (0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913)");
-  });
 });
 
 describe("pagination", () => {

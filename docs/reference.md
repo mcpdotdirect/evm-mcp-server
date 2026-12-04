@@ -1,0 +1,129 @@
+# Developer reference
+
+This is the full reference for the EVM MCP server: an MCP server, a shell binary (`evm-cli`), and a library (`@mcpdotdirect/evm-mcp-server/core`), built on the same eight tools. The [README](../README.md) is for the person acting on the results; this is for the developer composing the tools into something larger. Nothing the README's plain summaries stop saying is lost: it all stays in `structuredContent` and in `evm-cli --json`. The design behind the plain-language output is in [ux.md](ux.md).
+
+## How it works
+
+**Every answer says where it came from.** A tool replies with a short plain-language summary written for the model, and `structuredContent` carries the data with a `meta` object: chain id, block number and hash, and the endpoint labels it used. Amounts go out as `{raw, decimals, formatted}` and come in as decimal strings, never floats. An error carries a stable `code`, the `next` step to take, and whether a retry may help.
+
+**The summary is for the person; the detail is for you.** The server's `instructions` field tells the assistant to lead with what a result means in plain words and to keep base units, full calldata, selectors, raw hex, and the `cast` and Safe handoffs out of what it tells a non-technical person unless they ask. Those internals never leave `structuredContent`, so an agent that wants them has them.
+
+**An unknown chain is an error.** Any chain viem ships with a public RPC resolves by name or id (`base`, `arbitrum`, `8453`), and a chains file adds your own. Anything else stops with an error instead of quietly reading mainnet.
+
+**It finds the ABI itself.** `read`, `inspect` and `explain_tx` take the ABI from verified source on Etherscan, Sourcify or Blockscout, following a proxy to its implementation and a Diamond to its facets. A full function signature needs no ABI, and an unverified contract still answers the standard ERC-20 views.
+
+**It never signs.** No tool reads a wallet. `prepare` asks the node for a gas estimate, which shows whether the call would error at the latest block, but it does not simulate the effects, and it goes stale within seconds. Its summary leads with risks such as unlimited approvals, `setApprovalForAll`, permits, upgrades and ownership changes, and shows everything that would be signed. Present the gas estimate as a check for obvious errors, never as proof a transaction is safe.
+
+**Known tokens and spenders.** The server ships a snapshot of [Uniswap's default token list](https://tokens.uniswap.org) and a small curated list of well-known spender contracts (Permit2, Uniswap routers), each with a source. A token matched by chain and address is named by the list ("USDC"); one that is not is flagged as only calling itself a symbol it cannot prove. A spender on the curated list is named; one that is not is shown as a bare short address. Both lists are read at build time: the server never fetches them at runtime and works offline. Refresh the token list before a release with `bun scripts/refresh-token-list.ts`; the curated spenders are in `src/core/registry/spenders.json`.
+
+**Onchain text is untrusted.** Token names, NFT metadata, ENS records and revert reasons are written by whoever deployed the contract. The server removes invisible characters such as bidi overrides, escapes quotes and caps each string, but the words still reach the model. Check what an agent concludes from them before acting on it, and never let a recipient, spender or amount come from onchain text rather than from the person.
+
+## Tools
+
+| Tool | What it does |
+| --- | --- |
+| `chains` | Lists supported chains, or gives one chain's head block, gas price and endpoint labels, or a block by number, hash or tag. |
+| `inspect` | Tells whether an address is a wallet, a contract or a delegated wallet (EIP-7702), with its proxy, whether its code is published, and its ENS name. |
+| `token` | Gives an ERC-20's name, symbol, decimals and total supply at a block, whether it is on the known-token list, and whether its code is published. |
+| `balances` | Gives an owner's native and ERC-20 balances with allowances, or an NFT's owner, URI and ERC-1155 balance. |
+| `read` | Calls view functions by name or signature at one block, batching up to 50 through Multicall3. |
+| `source` | Fetches verified source and ABI from Etherscan, Sourcify or Blockscout, paging long files. |
+| `explain_tx` | Says what a transaction did: the outcome, token transfers and approvals, the fee, and why it reverted or that it is pending. |
+| `prepare` | Builds an unsigned transfer, approval or contract call, with its risks first in plain words, for a person to sign. |
+
+`inspect`, `balances` and `prepare` accept ENS names where they take an address; other tools need a 0x address. The server also ships three prompts (`analyze_wallet`, `diagnose_transaction`, `explore_contract`) and the `evm://networks` resource, which lists every supported network as JSON.
+
+### prepare
+
+`prepare` builds the transaction and hands it off for a person to sign; it never signs or sends. The summary states any risk first, gives amounts in whole units with the token name, names a spender on the curated list, and ends with one next step: the EIP-681 link to open in the person's own wallet, next to a verify card (network, amount, counterparty as first six and last four characters, sending account) to match against the wallet before approving. `structuredContent` additionally holds the base units, the raw transaction fields, a `cast send` command and a Safe Transaction Builder file. With `reviewPage: true` and the review page enabled, it also holds `handoff.reviewPage`, the local link described in The review page below.
+
+An unlimited approval (`amount: "unlimited"`, or a `setApprovalForAll` that grants all) is refused unless the caller passes `confirmUnlimited: true`; without it, `prepare` returns a plain `INVALID_INPUT` error that says why and offers the exact amount instead. Other ways an allowance is granted, such as `increaseAllowance`, a Permit2 `approve`, a `multicall` wrapping one, or an offchain permit signed elsewhere, are flagged but not refused, since `prepare` cannot gate every path. This is the only valid request it refuses on risk grounds alone; its other refusals are for requests that cannot run as written, such as a call to an address with no code, a function whose selector does not match the verified ABI, or an argument too long to show in full. The default path is the exact amount, and the unlimited path takes a second, deliberate step.
+
+Coming from v2: its tools are replaced by the eight above, and the signing and transfer tools are gone. `EVM_MCP_ENABLE_SIGNING` and a configured key no longer do anything, and `prepare` builds the transaction for a person to sign instead.
+
+## From a shell: evm-cli
+
+The package ships a second binary that runs the same tools without an MCP client, for agents that have a shell and for scripts. It reads the same environment variables as the server.
+
+```bash
+npx -p @mcpdotdirect/evm-mcp-server evm-cli chains --query base
+npx -p @mcpdotdirect/evm-mcp-server evm-cli read --chain base \
+  --address 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 \
+  --function "balanceOf(address) view returns (uint256)" \
+  --args 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045
+```
+
+`evm-cli tools` lists the tools and `evm-cli <tool> --help` their parameters. `--json` prints the whole result instead of the summary. It exits 0 for an answer, 1 when the tool returns an error and 2 when the command line is wrong.
+
+## The core library
+
+From TypeScript, `@mcpdotdirect/evm-mcp-server/core` exports the same tools as plain definitions with Zod schemas and types:
+
+```typescript
+import { callTool } from "@mcpdotdirect/evm-mcp-server/core";
+
+const result = await callTool("balances", { chain: "base", owner: "vitalik.eth" });
+console.log(result.summary, result.data);
+```
+
+## Install and connect
+
+The server runs with `npx`. Add it to your MCP client's config (`claude_desktop_config.json` for Claude Desktop, `.cursor/mcp.json` for Cursor):
+
+```json
+{
+  "mcpServers": {
+    "evm-mcp-server": {
+      "command": "npx",
+      "args": ["-y", "@mcpdotdirect/evm-mcp-server"]
+    }
+  }
+}
+```
+
+With the Claude CLI it is one line:
+
+```bash
+claude mcp add evm-mcp-server -- npx -y @mcpdotdirect/evm-mcp-server
+```
+
+For a client that connects over HTTP, run `npx @mcpdotdirect/evm-mcp-server --http`. It serves stateless Streamable HTTP at `http://127.0.0.1:3001/mcp`, with a health check at `/health`, and binds to localhost only because the transport has no authentication.
+
+Node.js 22 or newer is required. Both transports speak MCP 2026-07-28 and still serve 2025-11-25 clients.
+
+## Configuration
+
+Every setting is an optional environment variable. Tools default to Ethereum mainnet when no `chain` is given.
+
+- `EVM_RPC_<chainId>` sets your own endpoints for a chain, comma-separated and tried in order, such as `EVM_RPC_8453="https://base-mainnet.g.alchemy.com/v2/KEY,https://mainnet.base.org"`. Without it a chain uses viem's public default, which can be rate-limited. Endpoints are called without following redirects, so give the URL a provider redirects to.
+- `EVM_CHAINS_FILE` points at a JSON file of chains to add or override, which is also how to reach a local node such as anvil:
+
+  ```json
+  { "chains": [{ "id": 777, "name": "My Chain", "aliases": ["mychain"],
+    "nativeCurrency": { "name": "Ether", "symbol": "ETH", "decimals": 18 },
+    "rpcUrls": ["https://rpc.mychain.example"] }] }
+  ```
+
+- `ETHERSCAN_API_KEY` lets `source` and `read` try Etherscan's V2 API first. Without it they still find verified contracts on Sourcify and Blockscout.
+- `MCP_HOST` (default `127.0.0.1`), `MCP_PORT` (default `3001`) and `MCP_ALLOWED_HOSTS` configure HTTP mode. All three accept loopback addresses only, and the server refuses to start otherwise.
+- `EVM_REVIEW_PAGE` is off by default; set it to `1` to let `prepare` return a loopback page where the person signs in a browser wallet. See The review page below.
+
+## The review page
+
+With `EVM_REVIEW_PAGE` set on the MCP server (not `evm-cli`, which exits after each command), a `prepare` call that passes `reviewPage: true` also returns a link to a local page. The server never opens a browser; the assistant hands the person the link. The person opens it in a browser that has their wallet, reviews the warnings and the same verify card the tool returns (network, amount, the full recipient or spender, sending account) next to the exact calldata, and signs with their own wallet through EIP-1193. Before sending, the page checks that the wallet is on the prepared account and asks it to switch to the prepared chain. It is a convenience over copying a link into a wallet by hand, not a new trust boundary: the server still holds no key and never sees a signature, and the wallet submits the transaction itself.
+
+The page is served only to the local machine. The server binds loopback on a random port, starts no listener until the first page is requested, and checks the `Host` and `Origin` of every request against the loopback allowlist, so a page on another origin cannot read it or reach it through DNS rebinding. Each page is addressed by a fresh 256-bit token, shows one transaction, and expires after five minutes. The page claims the token just before it asks the wallet to send, so a reload or a second tab cannot send the same transaction twice, and the send names the prepared chain so the wallet refuses it on another network. When no page is live, the listener stops and drops its connections, and the next page gets a new port. The page runs under a strict content security policy with no external resources, and every value it shows is escaped, so a hostile token name cannot inject anything into it.
+
+## Security
+
+The server does not sign or send, so leave `EVM_PRIVATE_KEY` and `EVM_MNEMONIC` unset. If they are set anyway, they are scrubbed from output along with configured RPC URLs and the Etherscan key, including the parts of a URL a node might echo back. Endpoints appear as labels such as `EVM_RPC_8453#1` or `public`.
+
+Never expose HTTP mode publicly. It has no authentication, binds to loopback only, and rejects any request whose `Host` or `Origin` header is not allowed, which stops a web page in your browser from reaching it through DNS rebinding.
+
+Report security issues privately to info@mcp.direct rather than in a public issue.
+
+## Contributing
+
+Issues and pull requests are welcome. Clone the repository, run `bun install` (Bun 1.4.5 or newer), and run the tests with `bun test`. Start the server from source with `bun start`, or `bun start:http` for HTTP. Each tool is a plain function in `src/core/tools/`, listed in `toolDefinitions` in `src/core/tools/index.ts`; the MCP layer lives in `src/mcp/`, the chain registry in `src/core/chains.ts`, and the known-token and spender lists in `src/core/registry/`.
+
+What we don't merge: listings and promotion (hosted versions, products, services or links to them in the README), and pull requests that add a single chain. Chains come from viem's registry, so add a missing chain to `viem/chains`, or load it yourself with `EVM_CHAINS_FILE`. Tests and fixes are welcome when they cover a real bug or behavior.

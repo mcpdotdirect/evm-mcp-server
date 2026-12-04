@@ -5,10 +5,12 @@ import {
 } from 'viem';
 import { formatAbiItem } from 'viem/utils';
 import { checkedAddress } from '../address.js';
-import { parseTarget, partyText, resolveParty, type Party } from '../ens.js';
+import { parseTarget, resolveParty, type Party } from '../ens.js';
 import { decodedRevert, EvmError, toEvmError } from '../errors.js';
 import { verifiedFunctions } from '../explorers.js';
-import { amount, grouped, onchainText, parseAmount, tokenLabel, type ToolResult } from '../output.js';
+import { amount, grouped, MAX_SYMBOL, onchainText, parseAmount, type ToolResult } from '../output.js';
+import { knownSpender, knownToken, shortAddress, spenderName, tokenName } from '../registry.js';
+import { getReviewPageProvider, type ReviewPageRequest } from '../review-page.js';
 import { defineTool, READ_ONLY } from '../tool.js';
 import { pinBlock, readEach, type Pinned } from './pinned.js';
 import { coerce, jsonValue, MAX_OUTPUT_BYTES, MAX_OUTPUT_ITEMS, parseFunction, type Cut, type TextView } from './read.js';
@@ -27,26 +29,48 @@ const input = z.object({
     "call: the function with its parameter types, such as 'deposit(uint256,address)'; add 'payable' to send value, as in 'deposit(uint256) payable'."),
   args: z.array(z.unknown()).optional().describe('call: the arguments, with integers as decimal strings.'),
   value: z.string().optional().describe("call: native currency to send with a payable function, as a decimal amount such as '0.1'."),
+  confirmUnlimited: z.boolean().optional().describe(
+    'approve and call: required to build an unlimited approval (amount "unlimited", or a setApprovalForAll that grants all). '
+    + 'Without it, an unlimited request is refused with a plain error that offers the exact amount instead. Pass only when the person has knowingly chosen unlimited.'),
+  reviewPage: z.boolean().optional().describe(
+    'When true, and the operator has enabled the review page, also return a loopback link to a local page '
+    + 'that shows the same verify card and lets the person sign in their own browser wallet. Off by default; the server never holds a key.'),
 });
 type Input = z.infer<typeof input>;
 
-/** An approval at or above 2^255 is the "unlimited" approval wallets set. */
+/** An approval at or above 2^255 is the "unlimited" approval wallets set, and is gated behind a confirm. */
 const UNLIMITED = 2n ** 255n;
+
+/**
+ * An approval at or above 2^128 is effectively unlimited: no real token has that many units, so the
+ * amount can never be spent down and the approval behaves like an unlimited one. It is warned about
+ * in the same plain words, so requesting a huge finite number cannot slip past the unlimited warning.
+ */
+const EFFECTIVELY_UNLIMITED = 2n ** 128n;
 
 /** What the transaction does, as the summary and the handoffs describe it. */
 interface Plan {
   to: Address;
   data: Hex;
   value: bigint;
-  /** One sentence, without the trailing period. */
+  /** One plain sentence in human units, without the trailing period. */
   effect: string;
-  /** Risks the summary states before anything else. */
+  /** What the person should see in their wallet and check, without a network prefix (run() adds it). */
+  card: string;
+  /** How the person signs this by hand if the link does not open, or undefined when there is none. */
+  manual?: string;
+  /** Risks the summary states before anything else, in plain words. */
   warnings: string[];
   /** The EIP-681 link, for the actions it can express. */
   eip681?: string;
   /** The ABI to decode a revert with. */
   abi: Abi;
   details: Record<string, unknown>;
+}
+
+/** An address or ENS name as the person checks it: the name when there is one, always with a short address. */
+function partyShort(party: Party): string {
+  return party.ens ? `"${onchainText(party.ens, MAX_SYMBOL * 2)}" (${shortAddress(party.address)})` : shortAddress(party.address);
 }
 
 function raised(spender: unknown, added: unknown): string {
@@ -282,7 +306,12 @@ function validate(request: Input): void {
 interface Erc20 {
   address: Address;
   decimals: number;
-  label: string;
+  /** The token's own symbol, sanitized, when it answers one. */
+  symbol?: string;
+  /** On Uniswap's token list for this chain. */
+  known: boolean;
+  /** The short name for prose: the list symbol, the quoted onchain symbol, or "tokens". */
+  short: string;
   /** The total supply, when the token answers it. */
   supply?: bigint;
 }
@@ -297,12 +326,26 @@ async function erc20(pinned: Pinned, value: string): Promise<Erc20> {
   if (typeof decimals !== 'number' || decimals > 255) {
     throw new EvmError('INVALID_INPUT', `${address} ${pinned.at} does not answer decimals() as an ERC-20 token`, 'Check the token address; inspect says what it is');
   }
-  return { address, decimals, label: tokenLabel(symbol, address), ...(typeof supply === 'bigint' ? { supply } : {}) };
+  const safeSymbol = typeof symbol === 'string' ? onchainText(symbol, MAX_SYMBOL) : undefined;
+  const listed = knownToken(pinned.chain.id, address);
+  return {
+    address,
+    decimals,
+    ...(safeSymbol ? { symbol: safeSymbol } : {}),
+    known: Boolean(listed),
+    short: listed ? listed.symbol : safeSymbol ? `"${safeSymbol}"` : 'tokens',
+    ...(typeof supply === 'bigint' ? { supply } : {}),
+  };
 }
 
-/** An ERC-20 amount as the summary states it: formatted, with the integer the calldata carries. */
+/** An ERC-20 amount as the person reads it: the whole-unit amount and the token's short name, no base units. */
 function tokenAmount(raw: bigint, token: Erc20): string {
-  return `${grouped(amount(raw, token.decimals).formatted)} ${token.label} [${raw} base units, ${token.decimals} decimals]`;
+  return `${grouped(amount(raw, token.decimals).formatted)} ${token.short}`;
+}
+
+/** A warning when a token is not on the list, so one that only calls itself USDC cannot pass for the real token. */
+function tokenIdentityWarning(token: Erc20): string[] {
+  return token.known ? [] : [`The token at ${token.address} is not on Uniswap's token list; it only calls itself ${token.short}. Check its address before trusting it.`];
 }
 
 /** What a native transfer runs: nothing for a plain account, code for a contract or a delegated account. */
@@ -322,13 +365,17 @@ function recipientWarnings(recipient: Address, token?: Address): string[] {
 
 async function transferPlan(pinned: Pinned, request: Input, recipient: Party): Promise<Plan> {
   const { chain } = pinned;
-  const to = partyText(recipient, chain.id);
+  const to = partyShort(recipient);
+  const sym = chain.nativeCurrency.symbol;
   if (request.token === undefined) {
     const value = parseAmount(request.amount!, chain.nativeCurrency.decimals);
     const sent = amount(value, chain.nativeCurrency.decimals);
+    const whole = grouped(sent.formatted);
     return {
       to: recipient.address, data: '0x', value,
-      effect: `send ${grouped(sent.formatted)} ${chain.nativeCurrency.symbol} to ${to}`,
+      effect: `send ${whole} ${sym} to ${to}`,
+      card: `${whole} ${sym}, to ${partyShort(recipient)}`,
+      manual: `send ${whole} ${sym} on ${chain.name} to ${recipient.address}`,
       warnings: [...recipientWarnings(recipient.address), ...await recipientCode(pinned, recipient.address)],
       eip681: `ethereum:${recipient.address}@${chain.id}?value=${value}`,
       abi: [],
@@ -338,38 +385,62 @@ async function transferPlan(pinned: Pinned, request: Input, recipient: Party): P
   const token = await erc20(pinned, request.token);
   const raw = parseAmount(request.amount!, token.decimals);
   const sent = amount(raw, token.decimals);
+  const human = tokenAmount(raw, token);
   return {
     to: token.address,
     data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [recipient.address, raw] }),
     value: 0n,
-    effect: `send ${tokenAmount(raw, token)} to ${to}`,
-    warnings: recipientWarnings(recipient.address, token.address),
+    effect: `send ${human} to ${to}`,
+    card: `${human}${token.known ? '' : ` (token ${shortAddress(token.address)})`}, to ${partyShort(recipient)}`,
+    manual: `send ${human} on ${chain.name} to ${recipient.address}`,
+    warnings: [...recipientWarnings(recipient.address, token.address), ...tokenIdentityWarning(token)],
     eip681: `ethereum:${token.address}@${chain.id}/transfer?address=${recipient.address}&uint256=${raw}`,
     abi: erc20Abi,
-    details: { token: token.address, recipient: recipient.address, ...(recipient.ens ? { recipientEns: recipient.ens } : {}), amount: sent },
+    details: { token: token.address, tokenSymbol: token.symbol ?? null, onTokenList: token.known, recipient: recipient.address, ...(recipient.ens ? { recipientEns: recipient.ens } : {}), amount: sent },
   };
 }
 
 async function approvePlan(pinned: Pinned, request: Input, owner: Address): Promise<Plan> {
+  const { chain } = pinned;
   const token = await erc20(pinned, request.token!);
   const spender = checkedAddress(request.spender!);
+  const spenderDisp = spenderName(chain.id, spender);
+  const spenderKnown = knownSpender(chain.id, spender) !== undefined;
   const raw = request.amount!.trim().toLowerCase() === 'unlimited' ? maxUint256 : parseAmount(request.amount!, token.decimals);
   const unlimited = raw >= UNLIMITED;
+  // Unlimited is the most dangerous thing a person is asked to sign, so it is built only on an explicit, deliberate confirm.
+  if (unlimited && !request.confirmUnlimited) {
+    throw new EvmError('INVALID_INPUT',
+      `An unlimited approval lets ${spenderDisp} move all of the holder's ${token.short} with no limit, now and later`,
+      'Pass the exact amount to approve instead, such as the amount to be spent now, so the spender can never take more; to build an unlimited approval anyway, set confirmUnlimited true');
+  }
+  // A huge but finite amount behaves like an unlimited one, so it is warned about the same way.
+  const effectivelyUnlimited = !unlimited && raw >= EFFECTIVELY_UNLIMITED;
   // Short of unlimited, an approval for the whole supply, or for all the sender holds, still lets the spender take everything.
-  const coversSupply = !unlimited && token.supply !== undefined && token.supply > 0n && raw >= token.supply;
-  const [held] = unlimited || coversSupply ? [] : await readEach(pinned, [{ address: token.address, abi: erc20Abi, functionName: 'balanceOf', args: [owner] }]);
+  const coversSupply = !unlimited && !effectivelyUnlimited && token.supply !== undefined && token.supply > 0n && raw >= token.supply;
+  const [held] = unlimited || effectivelyUnlimited || coversSupply ? [] : await readEach(pinned, [{ address: token.address, abi: erc20Abi, functionName: 'balanceOf', args: [owner] }]);
   const coversBalance = typeof held === 'bigint' && held > 0n && raw >= held;
+  const tokenAddr = token.known ? '' : ` (${shortAddress(token.address)})`;
+  const capHint = 'A safer option is a capped approval for only the amount needed now; call prepare again with that amount, or amount 0 to remove an approval later.';
+  const warnings = [
+    ...(unlimited ? [`Warning: this unlimited approval lets ${spenderDisp} move ALL of the holder's ${token.short}, now and in future, until the approval is removed. This is a common way wallets are drained.`, capHint]
+      : effectivelyUnlimited ? [`Warning: this approval is for an effectively unlimited amount, far more ${token.short} than could ever exist, so ${spenderDisp} can move all the holder has, now and in future, until it is removed. This is a common way wallets are drained.`, capHint]
+        : coversSupply ? [`Warning: this approval covers the token's whole current supply, so ${spenderDisp} can move all of the holder's ${token.short} until it is removed.`, capHint]
+          : coversBalance ? [`Warning: this approval covers everything the holder now holds of ${token.short}, so ${spenderDisp} can move all of it until the approval is used or removed.`, capHint] : []),
+    ...(!spenderKnown ? [`The spender ${shortAddress(spender)} is not on our list of known, trusted spenders; approve only an app the holder already uses and trusts.`] : []),
+    ...tokenIdentityWarning(token),
+  ];
   return {
     to: token.address,
     data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, raw] }),
     value: 0n,
-    effect: `let ${spender} spend ${unlimited ? `an unlimited amount of ${token.label} [${raw} base units]` : tokenAmount(raw, token)}`,
-    warnings: unlimited ? [`This is an unlimited approval: ${spender} can move all of the sender's ${token.label}, now and later, until the approval is revoked.`]
-      : coversSupply ? [`This approval covers the token's whole current supply: ${spender} can move all of the sender's ${token.label}, now and later, until it is revoked.`]
-        : coversBalance ? [`This approval covers all the sender holds of ${token.label}: ${spender} can move every token of it until the approval is used or revoked.`] : [],
-    eip681: `ethereum:${token.address}@${pinned.chain.id}/approve?address=${spender}&uint256=${raw}`,
+    effect: `let ${spenderDisp} spend ${unlimited ? `an unlimited amount of ${token.short}` : tokenAmount(raw, token)}`,
+    card: `token ${token.short}${tokenAddr}, spender ${spenderDisp}${unlimited ? ', unlimited amount' : `, amount ${tokenAmount(raw, token)}`}`,
+    manual: `an approval cannot be made from a wallet's approvals screen; use the app's own approve button for ${spenderDisp}`,
+    warnings,
+    eip681: `ethereum:${token.address}@${chain.id}/approve?address=${spender}&uint256=${raw}`,
     abi: erc20Abi,
-    details: { token: token.address, spender, amount: { ...amount(raw, token.decimals), unlimited, ...(coversSupply ? { coversSupply } : {}), ...(coversBalance ? { coversBalance } : {}) } },
+    details: { token: token.address, tokenSymbol: token.symbol ?? null, onTokenList: token.known, spender, spenderName: spenderKnown ? spenderDisp : null, amount: { ...amount(raw, token.decimals), unlimited, ...(effectivelyUnlimited ? { effectivelyUnlimited } : {}), ...(coversSupply ? { coversSupply } : {}), ...(coversBalance ? { coversBalance } : {}) } },
   };
 }
 
@@ -408,6 +479,12 @@ async function callPlan(pinned: Pinned, request: Input): Promise<Plan> {
   }
   const listed = shown.inputs.map((param, index) => `${param.name ? onchainText(param.name) : typeOf(param)} = ${JSON.stringify(shownArgs[index])}`).join(', ');
   const sent = amount(value, chain.nativeCurrency.decimals);
+  // setApprovalForAll(operator, true) is an unlimited NFT approval; like an unlimited ERC-20 approval, it is built only on an explicit confirm.
+  if (signature === 'setApprovalForAll(address,bool)' && args[1] === true && !request.confirmUnlimited) {
+    throw new EvmError('INVALID_INPUT',
+      `setApprovalForAll(${args[0]}, true) lets that operator move every token of this collection the holder owns, now and later`,
+      'Approve a single token with a safeTransferFrom flow instead, or to grant approval for all anyway, set confirmUnlimited true');
+  }
   const flagged = FLAGGED[selector]?.warn(args);
   const inner = innerCalls(data);
   const unverified = verified ? undefined : lookup.verified
@@ -419,11 +496,20 @@ async function callPlan(pinned: Pinned, request: Input): Promise<Plan> {
     ...(value ? [`This call sends ${grouped(sent.formatted)} ${chain.nativeCurrency.symbol} to the contract.`] : []),
     ...(unverified ? [unverified] : []),
   ];
+  const sym = chain.nativeCurrency.symbol;
+  // The first address argument is the counterparty the person must check: the operator of a
+  // setApprovalForAll, the spender of an approve, the new owner of a transferOwnership. The verify
+  // card names it, since that is the most dangerous thing a flagged call does.
+  const addrIndex = shown.inputs.findIndex(param => param.type === 'address');
+  const keyParty = addrIndex >= 0 && typeof args[addrIndex] === 'string'
+    ? `, ${shown.inputs[addrIndex].name ? onchainText(shown.inputs[addrIndex].name, MAX_SYMBOL) : 'address'} ${shortAddress(args[addrIndex] as Address)}`
+    : '';
   return {
     to,
     data,
     value,
-    effect: `call ${signature} (selector ${selector}) on ${to} with ${listed || 'no arguments'}${value ? `, sending ${grouped(sent.formatted)} ${chain.nativeCurrency.symbol}` : ''}`,
+    effect: `call ${signature} on ${to} with ${listed || 'no arguments'}${value ? `, sending ${grouped(sent.formatted)} ${sym}` : ''}`,
+    card: `a contract call to ${shortAddress(to)}, function ${requested.name}${keyParty}${value ? `, sending ${grouped(sent.formatted)} ${sym}` : ''}`,
     warnings,
     abi: verified ? verified.abi : [requested],
     details: {
@@ -496,15 +582,24 @@ function castCommand(pinned: Pinned, from: Address, plan: Plan): string {
   return parts.join(' ');
 }
 
+/** The full recipient or spender address a plan pays or authorizes, which the verify card shortens. */
+function counterparty(plan: Plan): ReviewPageRequest['counterparty'] {
+  const { recipient, spender } = plan.details;
+  if (typeof spender === 'string') return { label: 'Spender', address: spender };
+  if (typeof recipient === 'string') return { label: 'Recipient', address: recipient };
+  return undefined;
+}
+
 export const prepareTool = defineTool({
   name: 'prepare',
   title: 'Prepare transaction',
-  description: 'Builds an unsigned transaction for a transfer (native or ERC-20), an ERC-20 approval or a contract call, and hands it off for the '
-    + 'human to sign in their own wallet: an EIP-681 link, a cast send command, a Safe Transaction Builder file and the raw fields. The summary shows '
-    + "all of what is signed, a call's decoded arguments too, with parameter names only from a verified ABI; a call too long to show in full is refused. "
-    + 'It states risks first, such as an unlimited approval, a token call inside a multicall, or an upgrade. Off mainnet, an ENS name resolves through '
-    + 'its record for that chain. It asks the node for a gas estimate, which shows whether it would revert as of the latest block, but does not '
-    + 'simulate its effects. Nothing is signed or sent.',
+  description: 'Builds an unsigned transfer (native or ERC-20), an ERC-20 approval or a contract call for a person to approve in their own wallet, and never signs or sends. '
+    + 'The summary is written for the person: it states any risk first in plain words, gives the amount in whole units with the token name, and ends with one next step, the EIP-681 link to open in their own wallet, next to a verify card of what the wallet should show. '
+    + 'Hand the person that link (or, on a phone, a QR of it) and the verify card. Keep the base units, the cast command, the Safe file and the raw transaction, all in structuredContent, out of what you tell a non-technical person unless they ask for them. '
+    + 'With reviewPage true, on a server where the operator enabled it, the summary also gives a local page link: hand it to the person to open in the browser that has their wallet, as the signing step. '
+    + 'An unlimited approval (amount "unlimited", or a setApprovalForAll that grants all) is refused unless confirmUnlimited is set, and the error offers the exact amount instead; other ways an allowance is granted, such as increaseAllowance, a Permit2 approve or a multicall, are flagged but not refused. '
+    + "A token on Uniswap's list is named by its symbol; one that is not is flagged, and a spender on the curated list is named. Off mainnet, an ENS name resolves through its record for that chain. "
+    + 'The gas estimate shows only whether it would error as of the latest block, not what it does, so present it as a check, never as a guarantee of safety. Nothing is signed or sent.',
   input,
   hints: READ_ONLY,
   async run(request): Promise<ToolResult> {
@@ -524,17 +619,59 @@ export const prepareTool = defineTool({
         : await callPlan(pinned, request);
     const [checked, fees] = await Promise.all([check(pinned, sender.address, plan), feePerGas(pinned)]);
     const maxCost = checked.status === 'ok' ? amount(BigInt(checked.gasEstimate) * fees.max, chain.nativeCurrency.decimals) : undefined;
-    const verdict = checked.status === 'ok'
-      ? `The node's gas estimate ${pinned.at} did not revert: about ${BigInt(checked.gasEstimate).toLocaleString('en-US')} gas, up to `
-        + `${grouped(maxCost!.formatted)} ${chain.nativeCurrency.symbol} at current fees${chain.sourceId ? ', plus the fee for posting it to the L1' : ''}.`
-      : `Checked ${pinned.at}: ${checked.reason}. Fix that before sending.`;
-    const lines = [
-      ...plan.warnings,
-      `Prepared for ${partyText(sender, chain.id)} to ${plan.effect}, on ${chain.name} (chain ${chain.id}).`,
-      `${verdict} Its effects were not simulated. Nothing was signed or sent.`,
-      `To sign it from ${sender.address}: ${plan.eip681 ? 'open the EIP-681 link in a wallet with that account selected, ' : ''}run the cast command with an RPC URL `
-        + 'and a signer such as --ledger, or load the Safe Transaction Builder file in the Safe app. The wallet sets the nonce and gas limit; the raw fields are in the result.',
-    ];
+    const sym = chain.nativeCurrency.symbol;
+    const senderShort = partyShort(sender);
+    const effectLine = `${plan.effect.charAt(0).toUpperCase()}${plan.effect.slice(1)}, on ${chain.name}.`;
+    const lines = [...plan.warnings, effectLine];
+    let reviewUrl: string | undefined;
+    if (checked.status === 'ok') {
+      const l1 = chain.sourceId ? ', plus a small fee to post it to Ethereum' : '';
+      lines.push(
+        `Checked for obvious errors ${pinned.at}: it would not fail right now, but it was not simulated, so this is not a guarantee of what it does.`,
+        `The network fee is about ${grouped(maxCost!.formatted)} ${sym}${l1}, paid from the sending account, which needs ${sym} to cover it.`,
+        `Nothing has been signed; ${senderShort} approves this in their own wallet.`,
+        `Before approving, the wallet should show: on ${chain.name}, ${plan.card}, from ${senderShort}. If anything differs, reject it.`,
+      );
+      if (plan.eip681) lines.push(`To approve, open this link in the person's own wallet: ${plan.eip681}${plan.manual ? ` If it does not open, ${plan.manual}.` : ''}`);
+      else if (plan.manual) lines.push(`To approve: ${plan.manual}.`);
+      // The review page is an alternative signing path: a local page that shows this same card and
+      // signs in the person's own browser wallet. It is built only when the person asks and the
+      // operator enabled it; the server never holds a key. A failure to build it never fails prepare.
+      if (request.reviewPage) {
+        const provider = getReviewPageProvider();
+        if (!provider) {
+          lines.push('A review page was requested, but it is not available here; the link above is the way to sign.');
+        } else {
+          try {
+            const review = await provider({
+              network: chain.name, chainId: chain.id, from: sender.address,
+              to: plan.to, data: plan.data, value: plan.value.toString(),
+              effect: plan.effect, card: plan.card, warnings: plan.warnings,
+              counterparty: counterparty(plan),
+            });
+            reviewUrl = review.url;
+            lines.push(`Or review and sign it in a browser wallet at this local page: ${reviewUrl}`);
+          } catch {
+            lines.push('A review page was requested, but it could not be started; the link above is the way to sign.');
+          }
+        }
+      }
+    } else {
+      lines.push(checked.status === 'insufficient funds'
+        ? `This cannot be prepared to sign: the sending account does not have enough ${sym} on ${chain.name} to cover this and the network fee. Add a little ${sym} and try again.`
+        : `This would fail if it were sent (${checked.reason}), so nothing was prepared to sign. Fix that first.`,
+        'Nothing has been signed.');
+    }
+    // The handoff is a transaction ready to sign, so it is offered only when the check passed; a
+    // transaction that would revert or has no funds is not one the person should be handed to sign.
+    const handoff = checked.status === 'ok'
+      ? {
+          ...(plan.eip681 ? { eip681: plan.eip681 } : {}),
+          ...(reviewUrl ? { reviewPage: reviewUrl } : {}),
+          cast: castCommand(pinned, sender.address, plan),
+          safeTransactionBuilder: safeBatch(pinned, sender.address, plan),
+        }
+      : undefined;
     return {
       summary: lines.join('\n'),
       data: {
@@ -547,11 +684,7 @@ export const prepareTool = defineTool({
         simulated: false,
         transaction: { chainId: chain.id, from: sender.address, to: plan.to, data: plan.data, value: plan.value.toString() },
         fees: { ...fees.fields, ...(maxCost ? { maxCost } : {}) },
-        handoff: {
-          ...(plan.eip681 ? { eip681: plan.eip681 } : {}),
-          cast: castCommand(pinned, sender.address, plan),
-          safeTransactionBuilder: safeBatch(pinned, sender.address, plan),
-        },
+        ...(handoff ? { handoff } : {}),
       },
       meta: pinned.meta(),
     };

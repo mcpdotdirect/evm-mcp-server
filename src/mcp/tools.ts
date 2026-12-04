@@ -1,14 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/server";
 import { withRedaction } from "./redaction.js";
 import { registerCoreTool } from "./register.js";
-import { balancesTool } from "../core/tools/balances.js";
-import { chainsTool } from "../core/tools/chains.js";
-import { explainTxTool } from "../core/tools/explain-tx.js";
-import { inspectTool } from "../core/tools/inspect.js";
-import { prepareTool } from "../core/tools/prepare.js";
-import { readTool } from "../core/tools/read.js";
-import { sourceTool } from "../core/tools/source.js";
-import { tokenTool } from "../core/tools/token.js";
+import { toolDefinitions } from "../core/tools/index.js";
 
 /**
  * Registers every tool. Each lives in src/core/tools and answers in the 3.0 format through
@@ -19,5 +12,5 @@ import { tokenTool } from "../core/tools/token.js";
  */
 export function registerEVMTools(mcpServer: McpServer) {
   const server = withRedaction(mcpServer);
-  for (const tool of [chainsTool, inspectTool, tokenTool, balancesTool, explainTxTool, readTool, sourceTool, prepareTool]) registerCoreTool(server, tool);
+  for (const tool of toolDefinitions) registerCoreTool(server, tool);
 }

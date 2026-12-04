@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { erc20Abi, hexToString, parseAbi, type Address } from 'viem';
 import { EvmError } from '../errors.js';
 import { findVerifiedContract, verificationState } from '../explorers.js';
-import { amount, grouped, onchainText, tokenLabel, type Amount, type ToolResult } from '../output.js';
+import { amount, grouped, onchainText, type Amount, type ToolResult } from '../output.js';
+import { knownToken, tokenName } from '../registry.js';
 import { defineTool, READ_ONLY } from '../tool.js';
 import { maybe, pinBlock, type Pinned } from './pinned.js';
 import { contractAddress } from './source.js';
@@ -16,11 +17,12 @@ const input = z.object({
 /** Early tokens (MKR, SAI) return name and symbol as bytes32. */
 const bytes32Abi = parseAbi(['function name() view returns (bytes32)', 'function symbol() view returns (bytes32)']);
 
+// The raw onchain value; the caller sanitizes it once, with the cap its use needs.
 async function text({ client, blockNumber }: Pinned, address: Address, functionName: 'name' | 'symbol'): Promise<string | undefined> {
   const asString = await maybe(() => client.readContract({ address, abi: erc20Abi, functionName, blockNumber }));
-  if (asString !== undefined) return onchainText(asString);
+  if (asString !== undefined) return asString;
   const asBytes = await maybe(() => client.readContract({ address, abi: bytes32Abi, functionName, blockNumber }));
-  return asBytes === undefined ? undefined : onchainText(hexToString(asBytes, { size: 32 }).replace(/\0+$/, ''));
+  return asBytes === undefined ? undefined : hexToString(asBytes, { size: 32 }).replace(/\0+$/, '');
 }
 
 interface TokenData {
@@ -28,6 +30,8 @@ interface TokenData {
   name?: string;
   symbol?: string;
   decimals: number;
+  /** Whether chain and address match an entry on the vendored Uniswap default token list. */
+  onTokenList: boolean;
   totalSupply?: Amount;
   /** null when an explorer did not answer, so verification is unknown. */
   verified: boolean | null;
@@ -39,7 +43,7 @@ interface TokenData {
 export const tokenTool = defineTool({
   name: 'token',
   title: 'Token',
-  description: "An ERC-20 token's name, symbol, decimals and total supply at one block, and whether its source is verified.",
+  description: "What an ERC-20 token is at one block: whether it is on the known-token list or only wears a symbol, whether its code is published, and its name, decimals and total supply. A name alone proves nothing; see the server instructions for how to present this.",
   input,
   hints: READ_ONLY,
   async run({ chain, address, block }) {
@@ -66,23 +70,31 @@ export const tokenTool = defineTool({
         'inspect says what the address is, and read calls its functions');
     }
     const { contract, attempts } = lookup;
+    const onTokenList = knownToken(pinned.chain.id, token) !== undefined;
+    // Sanitize the name and symbol once, for both structuredContent and the summary; the identity
+    // line passes the raw symbol to tokenName, which sanitizes it at the shorter symbol cap.
+    const safeName = name === undefined ? undefined : onchainText(name);
+    const safeSymbol = symbol === undefined ? undefined : onchainText(symbol);
     const data: TokenData = {
       address: token,
-      ...(name ? { name } : {}),
-      ...(symbol ? { symbol } : {}),
+      ...(safeName ? { name: safeName } : {}),
+      ...(safeSymbol ? { symbol: safeSymbol } : {}),
       decimals,
+      onTokenList,
       ...(supply === undefined ? {} : { totalSupply: amount(supply, decimals) }),
       verified: verificationState(lookup),
       ...(contract ? { contractName: onchainText(contract.name), provider: contract.provider } : {}),
       ...(contract?.proxyKind ? { proxy: { kind: onchainText(contract.proxyKind), implementations: contract.implementations } } : {}),
     };
-    const label = tokenLabel(symbol, token);
-    const supplyText = data.totalSupply ? ` and a total supply of ${grouped(data.totalSupply.formatted)} ${symbol ? `"${symbol}"` : 'units'}` : ' (totalSupply() did not answer)';
-    const verifiedText = contract
-      ? `Verified on ${contract.provider} as "${data.contractName}"${data.proxy ? `, a "${data.proxy.kind}" proxy${data.proxy.implementations[0] ? ` for ${data.proxy.implementations[0]}` : ''}` : ''}.`
-      : data.verified === false ? 'Not verified.' : 'Verification unknown: an explorer did not answer.';
+    // Identity first: the list says whether this is the real token or one that only wears its name.
+    const identity = tokenName(pinned.chain.id, token, symbol);
+    const named = safeName && safeName !== safeSymbol ? ` It reports the name "${safeName}".` : '';
+    const codeText = contract
+      ? ` Its code is published, verified on ${contract.provider} as "${data.contractName}"${data.proxy ? `, a "${data.proxy.kind}" proxy${data.proxy.implementations[0] ? ` for ${data.proxy.implementations[0]}` : ''}` : ''}.`
+      : data.verified === false ? ' Its code is not published, so no one can read what it really does.' : ' Whether its code is published could not be checked just now.';
+    const supplyText = data.totalSupply ? ` It has ${decimals} decimals and a total supply of ${grouped(data.totalSupply.formatted)}.` : ` It has ${decimals} decimals; totalSupply() did not answer.`;
     const result: ToolResult = {
-      summary: `${label} on ${pinned.chain.name} is ${name ? `"${name}"` : 'unnamed'}, with ${decimals} decimals${supplyText}, ${pinned.at}. ${verifiedText}`,
+      summary: `${identity.charAt(0).toUpperCase()}${identity.slice(1)} on ${pinned.chain.name}.${named}${codeText}${supplyText} Read ${pinned.at}. A name alone proves nothing about what a token is or does.`,
       data: { ...data },
       meta: pinned.meta([...new Set(attempts.filter(attempt => attempt.outcome !== 'skipped').map(attempt => attempt.provider))]),
     };
