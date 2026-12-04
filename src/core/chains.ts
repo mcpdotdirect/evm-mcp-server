@@ -102,8 +102,6 @@ export const networkNameMap: Readonly<Record<string, number>> = {
   'celo-alfajores': 44787,
   'celoalfajores': 44787,
   'alfajores': 44787,
-  'goerli': 5,
-  'holesky': 17000,
   'flow-testnet': 545,
   'filecoin-calibration': 314159,
   // Added in v3 (#41, #42 and #29 asked for these; viem now ships them)
@@ -144,11 +142,19 @@ function isChain(value: unknown): value is Chain {
 
 function loadChainsFile(path: string): z.infer<typeof ChainsFileSchema>['chains'] {
   const next = `Fix the file named by ${CHAINS_FILE_ENV}, or unset it`;
-  let raw: unknown;
+  let text: string;
   try {
-    raw = JSON.parse(readFileSync(path, 'utf8'));
+    text = readFileSync(path, 'utf8');
   } catch (error) {
     throw new EvmError('CHAIN_CONFIG_INVALID', `Cannot read chains file ${path}: ${error instanceof Error ? error.message : String(error)}`, next);
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    // The parser's message quotes the file, whose RPC URLs may carry keys that redaction cannot
+    // know yet, because the registry it learns them from failed to load.
+    throw new EvmError('CHAIN_CONFIG_INVALID', `Cannot read chains file ${path}: it is not valid JSON`, next);
   }
   const parsed = ChainsFileSchema.safeParse(raw);
   if (!parsed.success) {
@@ -166,6 +172,22 @@ const PREFERRED_EXPORTS: Readonly<Record<number, string>> = {
   999: 'hyperEvm', // not wanchainTestnet or zoraTestnet
   1952: 'xLayerTestnet', // not the retired x1Testnet
 };
+
+/**
+ * Chains viem still exports whose networks are shut down: Goerli, Holesky, and the rollup
+ * testnets that settled on them (Optimism, Base, Arbitrum, Linea and Metis Goerli, Morph
+ * Holesky) plus Polygon Mumbai.
+ */
+const RETIRED_CHAIN_IDS: ReadonlySet<number> = new Set([5, 17000, 420, 84531, 421613, 59140, 599, 2810, 80001]);
+
+/**
+ * True when two viem exports sharing an id describe one network (a rename, or a preconf
+ * endpoint): both testnets or both not, with the same native currency. Under id 999 viem also
+ * exports Zora's and Wanchain's old testnets; their names must not reach HyperEVM mainnet.
+ */
+function sameNetwork(a: Chain, b: Chain): boolean {
+  return a === b || (Boolean(a.testnet) === Boolean(b.testnet) && a.nativeCurrency.symbol === b.nativeCurrency.symbol);
+}
 
 /**
  * True when a URL is a public https endpoint. viem also ships dev chains (anvil, hardhat,
@@ -199,12 +221,16 @@ function buildRegistry(env: NodeJS.ProcessEnv): Registry {
 
   const exports = (Object.entries(viemChains) as Array<[string, unknown]>)
     .filter((entry): entry is [string, Chain] => isChain(entry[1]))
+    .filter(([, chain]) => chain.rpcUrls.default.http.every(isPublicHttpsUrl) && !RETIRED_CHAIN_IDS.has(chain.id))
     .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   for (const [key, chain] of exports) {
-    if (!chain.rpcUrls.default.http.every(isPublicHttpsUrl)) continue;
     const preferred = PREFERRED_EXPORTS[chain.id];
     if (preferred ? key === preferred : !byId.has(chain.id)) byId.set(chain.id, chain);
-    if (!byName.has(key.toLowerCase())) byName.set(key.toLowerCase(), chain.id);
+  }
+  // An export name resolves only to its own network; a name whose chain lost its id is unknown.
+  for (const [key, chain] of exports) {
+    const kept = byId.get(chain.id);
+    if (kept && sameNetwork(chain, kept) && !byName.has(key.toLowerCase())) byName.set(key.toLowerCase(), chain.id);
   }
   for (const [name, id] of Object.entries(networkNameMap)) byName.set(name, id);
 
