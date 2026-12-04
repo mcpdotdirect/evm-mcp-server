@@ -28,6 +28,7 @@
     "release": "npm publish",
     "changelog": "conventional-changelog -p angular -i CHANGELOG.md -s -r 0",
     "changelog:latest": "conventional-changelog -p angular -r 1 > RELEASE_NOTES.md",
+    "release:prepare": "bun run scripts/release-prepare.ts",
     "inspect": "npx @modelcontextprotocol/inspector node build/index.js"
   },
   "devDependencies": {
