@@ -174,8 +174,8 @@ All services are exposed through a consistent interface of MCP tools, resources,
 
 ## 🛠️ Prerequisites
 
-- [Bun](https://bun.sh/) 1.0.0 or higher (recommended)
-- Node.js 20.0.0 or higher (if not using Bun)
+- [Bun](https://bun.sh/) 1.4.5 or higher (recommended)
+- Node.js 22 or higher (if not using Bun)
 - Optional: [Etherscan API key](https://etherscan.io/apis) for ABI fetching
 
 ## 📦 Installation
