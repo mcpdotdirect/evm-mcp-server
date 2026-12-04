@@ -70,9 +70,8 @@ All services are exposed through a consistent interface of MCP tools, resources,
 
 ### Smart Contract Interactions
 
-- **Read contract state** through view/pure functions
-- **Contract verification** to distinguish from EOAs
-- **Event logs** retrieval and filtering
+- **Read contract state** by function name or signature, with the ABI taken from verified source, through a proxy's implementation or a Diamond's facets
+- **Batched reads** of up to 50 calls at one block, through Multicall3 where the chain has it
 - **Verified source and ABI** from Etherscan (with a key), Sourcify or Blockscout, with the proxy implementation
 
 ### Transactions
@@ -86,7 +85,7 @@ All services are exposed through a consistent interface of MCP tools, resources,
 
 - **Wallet analysis** (`analyze_wallet`) - Holdings and activity for an address
 - **Error diagnosis** (`diagnose_transaction`) - Why a transaction failed
-- **Smart contract exploration** (`explore_contract`) - ABI fetching and contract analysis
+- **Smart contract exploration** (`explore_contract`) - What a contract does, from its verified source and state
 
 ## 🌐 Supported Networks
 
@@ -216,7 +215,7 @@ The mnemonic option supports hierarchical deterministic (HD) wallet derivation:
 export ETHERSCAN_API_KEY="your-api-key-here"
 ```
 
-`source` finds verified contracts without a key, on Sourcify and on the chain's Blockscout instance where viem lists one. With a key from [Etherscan](https://etherscan.io/apis), it tries Etherscan's V2 API first, which covers the chains its plan includes. `read_contract` and `multicall` still need the key to fetch an ABI by themselves. The key is redacted from every tool result and log.
+`source` and `read` find verified contracts without a key, on Sourcify and on the chain's Blockscout instance where viem lists one. With a key from [Etherscan](https://etherscan.io/apis), they try Etherscan's V2 API first, which covers the chains its plan includes. The key is redacted from every tool result and log.
 
 ### Server Configuration
 
@@ -437,50 +436,30 @@ console.log(result);
 // }
 ```
 
-### Example: Batch Multiple Calls with Multicall
+### Example: Batch reads at one block
 
 ```javascript
-// Example of using multicall to batch multiple contract reads in a single RPC call
-const mcp = new McpClient("http://localhost:3000");
-
-const result = await mcp.invokeTool("multicall", {
-  network: "ethereum",
-  calls: [
-    {
-      contractAddress: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", // USDC
-      functionName: "balanceOf",
-      args: ["0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"],
-    },
-    {
-      contractAddress: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", // USDC
-      functionName: "symbol",
-    },
-    {
-      contractAddress: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", // USDC
-      functionName: "decimals",
-    },
-  ],
+const result = await client.callTool({
+  name: "read",
+  arguments: {
+    chain: "ethereum",
+    address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", // USDC
+    calls: [
+      { function: "symbol" },
+      { function: "decimals" },
+      { function: "balanceOf", args: ["0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045"] },
+    ],
+  },
 });
-
-console.log(result);
-// {
-//   network: "ethereum",
-//   totalCalls: 3,
-//   successfulCalls: 3,
-//   failedCalls: 0,
-//   results: [
-//     { contractAddress: "0xA0b...", functionName: "balanceOf", result: "1000000000", status: "success" },
-//     { contractAddress: "0xA0b...", functionName: "symbol", result: "USDC", status: "success" },
-//     { contractAddress: "0xA0b...", functionName: "decimals", result: "6", status: "success" }
-//   ]
-// }
+// result.content[0].text: "3 reads at block 21,000,000 on Ethereum:\nsymbol() on 0xA0b8... returned \"USDC\"\n..."
+// result.structuredContent: { results: [{ address, function, args, ok: true, value: "USDC" }, ...], meta: { chainId, blockNumber, blockHash, endpoints, sources } }
 ```
 
 ## 📚 API Reference
 
 ### Tools
 
-The server provides 14 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-design.md`). The v2 tools that accept addresses also take ENS names; `source` takes 0x addresses.
+The server provides 13 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-design.md`). The v2 tools that accept addresses also take ENS names; `read` and `source` take 0x addresses.
 
 #### Chains
 
@@ -492,11 +471,12 @@ The server provides 14 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-
 
 | Tool Name | Description | Key Parameters |
 | --------- | ----------- | -------------- |
+| `read`    | Calls view functions by name (`symbol`), name with types (`balanceOf(address)`) or full signature (`function balanceOf(address) view returns (uint256)`), all at one block. The ABI comes from verified source, a proxy's implementation or a Diamond's facets; a full signature needs none, and an unverified contract still answers the ERC-20 views. `calls` batches up to 50 reads, and each failure is reported on its own. Arrays over 100 items and `bytes` over 2,048 bytes are cut, with `truncated` set | `chain`, `address`, `function`, `args`, `calls`, `block` |
 | `source`  | Verified source and ABI from Etherscan (with `ETHERSCAN_API_KEY`), Sourcify or Blockscout, with the proxy kind and implementation. Shows the file that defines the contract, or `file`; long files page with `offset` | `chain`, `address`, `file`, `offset` |
 
-Text from explorers (contract names, file paths, ABI names) is sanitized, and source code shows invisible characters such as bidi overrides as `[U+202E]` code points.
+Text from contracts and explorers (returned strings, revert reasons, contract names, file paths) is sanitized, and source code shows invisible characters such as bidi overrides as `[U+202E]` code points.
 
-`chains` and `source` answer in the 3.0 format: the text is a short summary, and `structuredContent` carries the data plus a `meta` object (chain id, block number and hash, endpoint labels). Amounts are `{raw, decimals, formatted}`, and an error carries `{code, message, next, retriable}`.
+`chains`, `read` and `source` answer in the 3.0 format: the text is a short summary, and `structuredContent` carries the data plus a `meta` object (chain id, block number and hash, endpoint labels). Amounts are `{raw, decimals, formatted}`, and an error carries `{code, message, next, retriable}`.
 
 #### ENS Services
 
@@ -520,13 +500,6 @@ Text from explorers (contract names, file paths, ABI names) is sanitized, and so
 | `get_balance`       | Get native token balance       | `address` (address/ENS), `network`                                                                    |
 | `get_token_balance` | Check ERC20 token balance      | `tokenAddress` (address/ENS), `ownerAddress` (address/ENS), `network`                                 |
 | `get_allowance`     | Check token spending allowance | `tokenAddress` (address/ENS), `ownerAddress` (address/ENS), `spenderAddress` (address/ENS), `network` |
-
-#### Smart Contract Interactions
-
-| Tool Name          | Description                                                           | Key Parameters                                                                                   |
-| ------------------ | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `read_contract`    | Read smart contract state (auto-fetches ABI if needed)                | `contractAddress`, `functionName`, `args[]`, `abiJson` (optional), `network`                     |
-| `multicall`        | Batch multiple read calls into a single RPC request (uses Multicall3) | `calls[]` (array of contract calls), `allowFailure` (optional), `network`                        |
 
 #### NFT Services
 
@@ -589,7 +562,7 @@ mcp-evm-server/
 │   └── core/                   # Plain functions, no MCP imports
 │       ├── chains.ts           # Chain definitions and utilities
 │       ├── explorers.ts        # Verified source from Etherscan, Sourcify and Blockscout
-│       ├── tools/              # 3.0 tools: chains, source
+│       ├── tools/              # 3.0 tools: chains, read, source
 │       └── services/           # Blockchain services (balances, tokens, contracts, ...)
 ├── package.json
 ├── tsconfig.json

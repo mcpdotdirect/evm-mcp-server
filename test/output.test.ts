@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BlockNotFoundError, ContractFunctionRevertedError, HttpRequestError, parseAbi, RpcRequestError } from "viem";
+import { BlockNotFoundError, ContractFunctionRevertedError, encodeErrorResult, HttpRequestError, parseAbi, RpcRequestError } from "viem";
 import { EvmError, toEvmError, toolErrorData } from "../src/core/errors.js";
 import { amount, MAX_ONCHAIN_TEXT, onchainText, paginate, parseAmount, tokenLabel } from "../src/core/output.js";
 
@@ -71,6 +71,12 @@ describe("errors", () => {
     expect(toolErrorData(new HttpRequestError({ url: "http://x", status: 429 }))).toMatchObject({ code: "RPC_UNAVAILABLE", retriable: true });
     const abi = parseAbi(["function f()"]);
     expect(toEvmError(new ContractFunctionRevertedError({ abi, functionName: "f", message: "nope" })).code).toBe("CONTRACT_REVERTED");
+    const reverted = toEvmError(new ContractFunctionRevertedError({ abi, functionName: "f", message: `stop "now"${RLO}\nnext line` }));
+    expect(reverted.detail).toBe('The call reverted: "stop \\"now\\" next line"');
+    const custom = parseAbi(["function f()", "error Denied(address who, uint256 amount)"]);
+    const data = encodeErrorResult({ abi: custom, errorName: "Denied", args: ["0x0000000000000000000000000000000000000001", 5n] });
+    expect(toEvmError(new ContractFunctionRevertedError({ abi: custom, functionName: "f", data })).detail)
+      .toBe("The call reverted with Denied(0x0000000000000000000000000000000000000001, 5)");
     expect(toEvmError(new BlockNotFoundError({ blockNumber: 1n }))).toMatchObject({ code: "NOT_FOUND", retriable: true });
     const rpc = (code: number) => toEvmError(new RpcRequestError({ body: {}, error: { code, message: "m" }, url: "http://x" }));
     expect(rpc(-32602)).toMatchObject({ code: "RPC_ERROR", retriable: false });

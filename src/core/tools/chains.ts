@@ -52,7 +52,7 @@ interface Gas {
 const TAGS = new Set(['latest', 'safe', 'finalized', 'earliest']);
 
 /** viem's getBlock arguments for a block number, hash or tag. */
-function blockQuery(block: string) {
+export function blockQuery(block: string) {
   const value = block.trim();
   if (/^\d{1,20}$/.test(value)) return { blockNumber: BigInt(value) };
   if (/^0x[0-9a-fA-F]{64}$/.test(value)) return { blockHash: value as `0x${string}` };
