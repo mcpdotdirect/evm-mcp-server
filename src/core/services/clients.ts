@@ -1,19 +1,13 @@
 import { 
   createPublicClient, 
-  createWalletClient, 
   fallback,
   http, 
   shouldThrow as defaultShouldThrow,
   type PublicClient,
-  type Transport,
-  type WalletClient,
-  type Hex,
-  type Address
+  type Transport
 } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
 import { getChain } from '../chains.js';
 import { getEndpoints, type Endpoint } from '../rpc.js';
-import { assertSigningEnabled } from '../signing.js';
 
 // Cache for clients to avoid recreating them for each request
 const clientCache = new Map<string, PublicClient>();
@@ -88,28 +82,3 @@ export function getPublicClient(network = 'ethereum'): PublicClient {
   
   return client;
 }
-
-/**
- * Create a wallet client for a specific network and private key
- */
-export function getWalletClient(privateKey: Hex, network = 'ethereum'): WalletClient {
-  assertSigningEnabled();
-  const chain = getChain(network);
-  const account = privateKeyToAccount(privateKey);
-  
-  return createWalletClient({
-    account,
-    chain,
-    transport: transportProvider(getEndpoints(chain.id), chain.id)
-  });
-}
-
-/**
- * Get an Ethereum address from a private key
- * @param privateKey The private key in hex format (with or without 0x prefix)
- * @returns The Ethereum address derived from the private key
- */
-export function getAddressFromPrivateKey(privateKey: Hex): Address {
-  const account = privateKeyToAccount(privateKey);
-  return account.address;
-} 

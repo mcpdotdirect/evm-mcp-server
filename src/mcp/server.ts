@@ -3,7 +3,6 @@ import { registerEVMResources } from "./resources.js";
 import { registerEVMTools } from "./tools.js";
 import { registerEVMPrompts } from "./prompts.js";
 import { getSupportedNetworks, loadChainRegistry } from "../core/chains.js";
-import { isSigningEnabled, SIGNING_FLAG } from "../core/signing.js";
 import { redactSecrets, validateRpcOverrides } from "../core/rpc.js";
 
 // Create and start the MCP server
@@ -30,8 +29,7 @@ async function startServer() {
           },
           prompts: {
             listChanged: true
-          },
-          logging: {}
+          }
         }
       }
     );
@@ -45,9 +43,6 @@ async function startServer() {
     console.error(`EVM MCP Server v2.0.0 initialized`);
     console.error(`Protocol: MCP 2025-06-18`);
     console.error(`Supported networks: ${getSupportedNetworks().length} networks`);
-    console.error(isSigningEnabled()
-      ? `WARNING: signing and sending tools are ENABLED (${SIGNING_FLAG} is set). Any client of this server can sign and send from the configured wallet.`
-      : `Signing and sending tools are disabled. Set ${SIGNING_FLAG}=1 to enable them.`);
     console.error("Server is ready to handle requests");
 
     return server;

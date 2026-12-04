@@ -59,18 +59,8 @@ describe("HTTP server with an explicit non-loopback MCP_HOST", () => {
     const server = await startHttpServer({ MCP_HOST: "0.0.0.0" });
     try {
       expect(server.logs()).toContain("WARNING: MCP_HOST=0.0.0.0 exposes this server beyond localhost.");
-      expect(server.logs()).toContain("Signing is disabled.");
       const rebound = await httpRequest({ port: server.port, path: "/health", headers: { Host: "attacker-rebind.com" } });
       expect(rebound.status).toBe(403);
-    } finally {
-      await server.stop();
-    }
-  });
-
-  test("names enabled signing in the warning", async () => {
-    const server = await startHttpServer({ MCP_HOST: "0.0.0.0", EVM_MCP_ENABLE_SIGNING: "1" });
-    try {
-      expect(server.logs()).toContain("Signing is ENABLED");
     } finally {
       await server.stop();
     }
