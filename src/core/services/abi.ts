@@ -1,4 +1,4 @@
-import { type Address } from 'viem';
+import { type Address, isAddress } from 'viem';
 import { resolveChainId, getSupportedNetworks } from '../chains.js';
 
 /**
@@ -13,6 +13,10 @@ export async function fetchContractABI(
   contractAddress: Address,
   network: string = 'ethereum'
 ): Promise<string> {
+  if (!isAddress(contractAddress)) {
+    throw new Error(`Invalid contract address: ${contractAddress}`);
+  }
+
   const apiKey = process.env.ETHERSCAN_API_KEY;
   if (!apiKey) {
     throw new Error('ETHERSCAN_API_KEY environment variable is not set. Set it to fetch contract ABIs from block explorers.');

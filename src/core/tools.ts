@@ -833,8 +833,7 @@ export function registerEVMTools(server: McpServer) {
 
         // Add value if provided (for payable functions)
         if (value) {
-          const { parseEther } = await import('viem');
-          writeParams.value = parseEther(value);
+          writeParams.value = services.parseExactAmount(value, 18);
         }
 
         // Execute the write operation
