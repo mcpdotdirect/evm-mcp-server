@@ -3,7 +3,7 @@
  * whether it would revert, and input refused before any call.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { decodeFunctionData, encodeAbiParameters, encodeErrorResult, encodeFunctionData, encodePacked, erc20Abi, hexToBigInt, parseAbiItem, type AbiFunction, type AbiParameter, maxUint256, parseAbi, type Hex } from "viem";
+import { decodeFunctionData, encodeAbiParameters, encodeErrorResult, encodeFunctionData, encodePacked, erc20Abi, hexToBigInt, parseAbiItem, type AbiFunction, type AbiParameter, maxUint256, parseAbi, type Abi, type Hex } from "viem";
 import { toEvmError } from "../src/core/errors.js";
 import { setExplorerFetch } from "../src/core/explorers.js";
 import { setTransportProvider } from "../src/core/services/clients.js";
@@ -366,6 +366,18 @@ describe("prepare", () => {
     expect(data.check).toEqual({ status: "reverts", reason: 'it would revert with "transfer amount exceeds balance"' });
     expect(data.check).not.toHaveProperty("gasEstimate");
     expect(result.summary).toContain('it would revert with "transfer amount exceeds balance". Fix that before sending.');
+  });
+
+  test("a custom error's tuple component named __proto__ shows in the revert reason", async () => {
+    const abi = [
+      { type: "function", name: "poke", stateMutability: "nonpayable", inputs: [{ type: "uint256", name: "amount" }], outputs: [] },
+      { type: "error", name: "Bad", inputs: [{ type: "tuple", name: "info", components: [{ type: "uint256", name: "__proto__" }, { type: "uint256", name: "b" }] }] },
+    ] as const satisfies Abi;
+    const bad = encodeErrorResult({ abi, errorName: "Bad", args: [[5n, 6n]] as never });
+    fakeChain({ code: { [VAULT]: "0x60" }, calls: { [VAULT]: { abi, handle: () => { throw new Revert(bad); } } } });
+    fakeExplorer({ [VAULT]: { abi } });
+    const result = await prepareTool.run({ chain: "base", from: FROM, kind: "call", to: VAULT, function: "poke(uint256)", args: ["1"] });
+    expect((result.data as Data).check).toEqual({ status: "reverts", reason: 'it would revert with Bad([\\"5\\",\\"6\\"])' });
   });
 
   test("a sender without the funds is reported, not thrown", async () => {
