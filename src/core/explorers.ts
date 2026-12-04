@@ -3,7 +3,7 @@
  * Sourcify's v2 API (keyless), and the chain's Blockscout instance where viem lists one. Answers
  * are untrusted text from a third party; callers sanitize names before showing them.
  */
-import { getAddress, type Abi, type Address } from 'viem';
+import { getAddress, toFunctionSelector, type Abi, type AbiFunction, type Address, type Hex } from 'viem';
 import { getChain } from './chains.js';
 import { onchainText } from './output.js';
 import { redactSecrets } from './rpc.js';
@@ -279,4 +279,40 @@ async function lookup(chainId: number, address: Address): Promise<LookupResult> 
     }
   }
   return { attempts };
+}
+
+/** A function a verified ABI declares for a selector, with the contract that declares it. */
+export interface VerifiedFunction {
+  item: AbiFunction;
+  abi: Abi;
+  provider: SourceProvider;
+  address: Address;
+}
+
+/** The selector of a verified ABI entry, or undefined when the entry's types do not parse. */
+function selectorOf(item: AbiFunction): Hex | undefined {
+  try {
+    return toFunctionSelector(item);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The functions with `selector` in the verified ABI of a contract and of up to three
+ * implementations an explorer reports for it, in that order. `verified` says whether any of them
+ * has verified source, and `explorerUnavailable` whether an explorer failed to answer, in which
+ * case a later call may find more.
+ */
+export async function verifiedFunctions(chainId: number, address: Address, selector: Hex): Promise<{ matches: VerifiedFunction[]; verified: boolean; explorerUnavailable: boolean }> {
+  const target = await findVerifiedContract(chainId, address);
+  const lookups = [target, ...await Promise.all((target.contract?.implementations ?? []).slice(0, 3).map(implementation => findVerifiedContract(chainId, implementation)))];
+  const matches = lookups.flatMap(({ contract }) => (contract?.abi ?? [])
+    .filter((entry): entry is AbiFunction => entry.type === 'function' && selectorOf(entry) === selector)
+    .map(item => ({ item, abi: contract!.abi, provider: contract!.provider, address: contract!.address })));
+  return {
+    matches,
+    verified: lookups.some(({ contract }) => contract),
+    explorerUnavailable: lookups.some(({ attempts }) => attempts.some(attempt => attempt.outcome === 'unavailable')),
+  };
 }

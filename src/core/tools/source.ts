@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { formatAbiParams } from 'viem/utils';
-import { getAddress, isAddress, type Abi, type AbiFunction, type Address } from 'viem';
+import { type Abi, type AbiFunction, type Address } from 'viem';
+import { checkedAddress } from '../address.js';
 import { getChain } from '../chains.js';
 import { EvmError } from '../errors.js';
 import { findVerifiedContract, type LookupAttempt, type SourceFile, type VerifiedContract } from '../explorers.js';
@@ -19,13 +20,7 @@ const input = z.object({
   offset: z.number().int().min(0).optional().describe('Character offset into the file, to page through a long one.'),
 });
 
-export function contractAddress(value: string): Address {
-  const trimmed = value.trim();
-  if (!isAddress(trimmed, { strict: false })) {
-    throw new EvmError('INVALID_INPUT', `${JSON.stringify(trimmed.slice(0, 80))} is not a contract address`, 'Pass a 0x address of 40 hex characters');
-  }
-  return getAddress(trimmed);
-}
+export const contractAddress = (value: string): Address => checkedAddress(value, 'a contract address');
 
 /** Recursively passes every string in an explorer's ABI through onchainText. */
 export function safeAbi(abi: Abi): Abi {
@@ -61,8 +56,23 @@ export function viewFunctions(abi: Abi): string[] {
 // differently from how it compiles, so each is shown as its code point.
 const HIDDEN = /[\p{Cf}\p{Cs}\p{Zl}\p{Zp}\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/gu;
 
+const codePoint = (char: string) => `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`;
+
 export function visibleSource(content: string): string {
-  return content.replace(/\r\n?/g, '\n').replace(HIDDEN, char => `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')}]`);
+  return content.replace(/\r\n?/g, '\n').replace(HIDDEN, codePoint);
+}
+
+// Characters that look like a space or like nothing in a signed string: spaces other than U+0020,
+// every default-ignorable code point (variation selectors, fillers, invisible operators) and the
+// Braille blank.
+const BLANK = /[\p{Zs}\p{Default_Ignorable_Code_Point}\u2800\r]/gu;
+
+/**
+ * Text exactly as encoded, for a string a person signs: every hidden character, carriage return
+ * and blank-looking character other than a plain space is shown as its code point.
+ */
+export function visibleText(content: string): string {
+  return content.replace(HIDDEN, codePoint).replace(BLANK, char => (char === ' ' ? char : codePoint(char)));
 }
 
 /** A fence one backtick longer than any backtick run in the text, so the text cannot close it. */

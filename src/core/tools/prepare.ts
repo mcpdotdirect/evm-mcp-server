@@ -1,0 +1,559 @@
+import { z } from 'zod';
+import {
+  decodeFunctionData, encodeFunctionData, erc20Abi, maxUint256, toFunctionSelector, zeroAddress,
+  type Abi, type AbiFunction, type AbiParameter, type Address, type Hex,
+} from 'viem';
+import { formatAbiItem } from 'viem/utils';
+import { checkedAddress } from '../address.js';
+import { parseTarget, partyText, resolveParty, type Party } from '../ens.js';
+import { decodedRevert, EvmError, toEvmError } from '../errors.js';
+import { verifiedFunctions } from '../explorers.js';
+import { amount, grouped, onchainText, parseAmount, tokenLabel, type ToolResult } from '../output.js';
+import { defineTool, READ_ONLY } from '../tool.js';
+import { pinBlock, readEach, type Pinned } from './pinned.js';
+import { coerce, jsonValue, MAX_OUTPUT_BYTES, MAX_OUTPUT_ITEMS, parseFunction, type Cut, type TextView } from './read.js';
+import { contractAddress, visibleText } from './source.js';
+
+const input = z.object({
+  chain: z.string().describe("Chain id or name, such as 'base' or '8453'."),
+  from: z.string().describe('The account that will sign and send: a 0x address or an ENS name. Nothing is signed here.'),
+  kind: z.enum(['transfer', 'approve', 'call']).describe(
+    "'transfer' sends native currency, or an ERC-20 with token; 'approve' lets spender move an ERC-20; 'call' calls any other contract function."),
+  to: z.string().optional().describe('transfer: the recipient (0x address or ENS name). call: the contract (0x address).'),
+  token: z.string().optional().describe('transfer: an ERC-20 contract to send instead of native currency. approve: the ERC-20 contract.'),
+  spender: z.string().optional().describe('approve: the 0x address allowed to spend.'),
+  amount: z.string().optional().describe("transfer and approve: a decimal amount in the token's units, such as '1.5'. approve also takes 'unlimited'."),
+  function: z.string().optional().describe(
+    "call: the function with its parameter types, such as 'deposit(uint256,address)'; add 'payable' to send value, as in 'deposit(uint256) payable'."),
+  args: z.array(z.unknown()).optional().describe('call: the arguments, with integers as decimal strings.'),
+  value: z.string().optional().describe("call: native currency to send with a payable function, as a decimal amount such as '0.1'."),
+});
+type Input = z.infer<typeof input>;
+
+/** An approval at or above 2^255 is the "unlimited" approval wallets set. */
+const UNLIMITED = 2n ** 255n;
+
+/** What the transaction does, as the summary and the handoffs describe it. */
+interface Plan {
+  to: Address;
+  data: Hex;
+  value: bigint;
+  /** One sentence, without the trailing period. */
+  effect: string;
+  /** Risks the summary states before anything else. */
+  warnings: string[];
+  /** The EIP-681 link, for the actions it can express. */
+  eip681?: string;
+  /** The ABI to decode a revert with. */
+  abi: Abi;
+  details: Record<string, unknown>;
+}
+
+function raised(spender: unknown, added: unknown): string {
+  return `This call raises the allowance of ${spender}${(added as bigint) >= UNLIMITED ? ' by an unlimited amount' : ''}, letting it move more of the sender's tokens.`;
+}
+
+/** An ERC-7579 execution, whose mode's first byte is its call type; 0xff is a delegatecall. */
+function accountMode(mode: unknown): string {
+  return String(mode).slice(2, 4).toLowerCase() === 'ff'
+    ? "This call makes the account run another contract's code as itself (a delegatecall), which can do anything with its funds and settings."
+    : 'This call makes the account run one or more calls, which are not decoded here.';
+}
+
+function batch(): string {
+  return 'This call runs several calls in one, which are not decoded here; check what each one does before signing.';
+}
+
+/**
+ * Functions that move or approve tokens, which `call` refuses or flags. Transfers and ERC-20
+ * approvals have their own kinds, which name the token and amount in the summary.
+ */
+const OWN_KIND_SIGNATURES: Record<string, Input['kind']> = {
+  'transfer(address,uint256)': 'transfer',
+  'approve(address,uint256)': 'approve',
+};
+const FLAGGED_SIGNATURES: Record<string, (args: readonly unknown[]) => string | undefined> = {
+  'setApprovalForAll(address,bool)': ([operator, approved]) => (approved
+    ? `This call approves ${operator} for every token of this contract the sender holds, now and later, until it is revoked.` : undefined),
+  'increaseAllowance(address,uint256)': ([spender, added]) => raised(spender, added),
+  'increaseApproval(address,uint256)': ([spender, added]) => raised(spender, added),
+  'transferFrom(address,address,uint256)': ([from, to]) => `This call moves tokens from ${from} to ${to}.`,
+  'permit(address,address,uint256,uint256,uint8,bytes32,bytes32)': ([, spender]) => `This call submits a signed permit that lets ${spender} spend the owner's tokens.`,
+  'permit(address,address,uint256,uint256,bytes)': ([, spender]) => `This call submits a signed permit that lets ${spender} spend the owner's tokens.`,
+  'permit(address,address,uint256,uint256,bool,uint8,bytes32,bytes32)': ([, spender, , , allowed]) => (allowed
+    ? `This call submits a signed permit that lets ${spender} spend all of the holder's tokens.` : undefined),
+  'permit(address,uint256,uint256,bytes)': ([spender, id]) => `This call submits a signed permit that lets ${spender} move NFT ${id}.`,
+  // Permit2: allowances it holds, signed permits for them, and transfers it makes against them.
+  'approve(address,address,uint160,uint48)': ([token, spender]) => `This call sets a Permit2 allowance letting ${spender} move the sender's ${token}.`,
+  'permit(address,((address,uint160,uint48,uint48),address,uint256),bytes)': () => "This call submits a signed Permit2 allowance, letting a spender move the owner's tokens.",
+  'permit(address,((address,uint160,uint48,uint48)[],address,uint256),bytes)': () => "This call submits a signed Permit2 allowance, letting a spender move several of the owner's tokens.",
+  'transferFrom(address,address,uint160,address)': ([from, to, , token]) => `This call moves ${token} from ${from} to ${to} through Permit2.`,
+  'transferFrom((address,address,uint160,address)[])': () => 'This call moves a batch of tokens through Permit2.',
+  'permitTransferFrom(((address,uint256),uint256,uint256),(address,uint256),address,bytes)': () => "This call moves the owner's tokens through Permit2 with a signed permit.",
+  'permitTransferFrom(((address,uint256)[],uint256,uint256),(address,uint256)[],address,bytes)': () => "This call moves the owner's tokens through Permit2 with a signed permit.",
+  'permitWitnessTransferFrom(((address,uint256),uint256,uint256),(address,uint256),address,bytes32,string,bytes)': () => "This call moves the owner's tokens through Permit2 with a signed permit.",
+  // NFTs: ERC-721 and ERC-1155 transfers.
+  'safeTransferFrom(address,address,uint256)': ([from, to, id]) => `This call moves NFT ${id} from ${from} to ${to}.`,
+  'safeTransferFrom(address,address,uint256,bytes)': ([from, to, id]) => `This call moves NFT ${id} from ${from} to ${to}.`,
+  'safeTransferFrom(address,address,uint256,uint256,bytes)': ([from, to, id]) => `This call moves token ${id} from ${from} to ${to}.`,
+  'safeBatchTransferFrom(address,address,uint256[],uint256[],bytes)': ([from, to]) => `This call moves a batch of tokens from ${from} to ${to}.`,
+  // Control of a contract: upgrades, ownership and roles.
+  'upgradeTo(address)': ([code]) => `This call upgrades the contract to the code at ${code}, which can change everything it does.`,
+  'upgradeToAndCall(address,bytes)': ([code]) => `This call upgrades the contract to the code at ${code} and runs it, which can change everything the contract does.`,
+  'changeAdmin(address)': ([admin]) => `This call hands control of the proxy to ${admin}.`,
+  'diamondCut((address,uint8,bytes4[])[],address,bytes)': () => "This call replaces the contract's functions, which can change everything it does.",
+  'transferOwnership(address)': ([owner]) => `This call makes ${owner} the owner of the contract.`,
+  'grantRole(bytes32,address)': ([role, account]) => `This call grants role ${role} on the contract to ${account}.`,
+  'setOwner(address)': ([owner]) => `This call makes ${owner} the owner of the contract.`,
+  'acceptOwnership()': () => 'This call makes the sender the owner of the contract.',
+  'renounceOwnership()': () => 'This call leaves the contract with no owner, for good.',
+  // Safe: transactions it runs as itself, and changes to who controls it.
+  'execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)': ([to, , , operation]) => (Number(operation) === 1
+    ? `This call makes the Safe run the code at ${to} as itself (a delegatecall), which can do anything with the Safe's funds and settings.`
+    : `This call runs a Safe transaction to ${to}; its data is not decoded here.`),
+  'execTransactionFromModule(address,uint256,bytes,uint8)': ([to, , , operation]) => (Number(operation) === 1
+    ? `This call makes the Safe run the code at ${to} as itself (a delegatecall), which can do anything with the Safe's funds and settings.`
+    : `This call runs a Safe module transaction to ${to}; its data is not decoded here.`),
+  'enableModule(address)': ([module]) => `This call enables ${module} as a Safe module, which can then move the Safe's funds without the owners.`,
+  'addOwnerWithThreshold(address,uint256)': ([owner]) => `This call adds ${owner} as an owner of the Safe.`,
+  'swapOwner(address,address,address)': ([, old, owner]) => `This call replaces Safe owner ${old} with ${owner}.`,
+  'removeOwner(address,address,uint256)': ([, owner]) => `This call removes ${owner} as an owner of the Safe.`,
+  'changeThreshold(uint256)': ([threshold]) => `This call changes how many owners must sign for the Safe to ${threshold}.`,
+  'setGuard(address)': ([guard]) => `This call sets ${guard} as the Safe's guard, which checks every transaction it runs.`,
+  'setFallbackHandler(address)': ([handler]) => `This call sets ${handler} as the Safe's fallback handler.`,
+  // Batches, whose inner calls are not decoded; token calls found inside are named too.
+  'multicall(bytes[])': batch,
+  'multicall(uint256,bytes[])': batch,
+  'aggregate((address,bytes)[])': batch,
+  'aggregate3((address,bool,bytes)[])': batch,
+  'aggregate3Value((address,bool,uint256,bytes)[])': batch,
+  'multiSend(bytes)': batch,
+  'batch(bytes[],bool)': batch,
+  'execute(bytes,bytes[])': batch,
+  'execute(bytes,bytes[],uint256)': batch,
+  'multicall(bytes32,bytes[])': batch,
+  'tryAggregate(bool,(address,bytes)[])': batch,
+  'tryBlockAndAggregate(bool,(address,bytes)[])': batch,
+  'blockAndAggregate((address,bytes)[])': batch,
+  // Smart accounts: ERC-4337 entry points and accounts, and ERC-7579 modes, which can delegatecall.
+  'handleOps((address,uint256,bytes,bytes,uint256,uint256,uint256,uint256,uint256,bytes,bytes)[],address)': batch,
+  'handleOps((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes)[],address)': batch,
+  'executeUserOp((address,uint256,bytes,bytes,bytes32,uint256,bytes32,bytes,bytes),bytes32)': () => 'This call runs a user operation for the account; its calls are not decoded here.',
+  'execute(address,uint256,bytes)': ([to]) => `This call makes the account call ${to}; its data is not decoded here.`,
+  'executeBatch(address[],bytes[])': batch,
+  'executeBatch(address[],uint256[],bytes[])': batch,
+  'executeBatch((address,uint256,bytes)[])': batch,
+  'execute(bytes32,bytes)': ([mode]) => accountMode(mode),
+  'executeFromExecutor(bytes32,bytes)': ([mode]) => accountMode(mode),
+};
+const bySelector = <T>(table: Record<string, T>): Record<string, T> =>
+  Object.fromEntries(Object.entries(table).map(([signature, entry]) => [toFunctionSelector(signature), entry]));
+const OWN_KIND = bySelector(OWN_KIND_SIGNATURES);
+const FLAGGED = bySelector(Object.fromEntries(Object.entries(FLAGGED_SIGNATURES).map(([signature, warn]) => [signature, { signature, warn }])));
+/** Every function above but the batches, by selector, to name one found inside a call's bytes arguments. */
+const MOVES_TOKENS = bySelector(Object.fromEntries([...Object.keys(OWN_KIND_SIGNATURES), ...Object.keys(FLAGGED_SIGNATURES)]
+  .filter(signature => FLAGGED_SIGNATURES[signature] !== batch).map(signature => [signature, signature])));
+
+/**
+ * Functions above whose selector appears anywhere in the calldata's arguments, at any byte offset:
+ * a multicall's entries, a Safe's execTransaction, a packed MultiSend, a wrapper inside a wrapper.
+ * The raw calldata is scanned rather than what the types call `bytes`, since a request can type
+ * the same words as integers. A selector matching by chance is about one in four billion per position.
+ */
+function innerCalls(data: Hex): string[] {
+  const hex = data.slice(10).toLowerCase();
+  const found: string[] = [];
+  for (const [selector, signature] of Object.entries(MOVES_TOKENS)) {
+    const needle = selector.slice(2);
+    for (let at = hex.indexOf(needle); at !== -1; at = hex.indexOf(needle, at + 1)) {
+      if (at % 2 === 0) {
+        found.push(signature);
+        break;
+      }
+    }
+  }
+  return found;
+}
+
+/** Longest string argument shown; a call with a longer one is refused, as is one with a longer array or bytes. */
+const MAX_SHOWN_STRING = 512;
+
+/** A signed string as the signer should see it: invisible, bidi and blank-looking characters as [U+XXXX]; the summary's JSON escapes quotes and newlines. */
+const signedText: TextView = (value, cut) => {
+  const text = String(value);
+  if (text.length > MAX_SHOWN_STRING) cut.truncated = true;
+  return visibleText(text);
+};
+
+/** A parameter's canonical type, with tuples spelled out. */
+const typeOf = (param: AbiParameter): string => (param.type.startsWith('tuple')
+  ? `(${((param as { components?: readonly AbiParameter[] }).components ?? []).map(typeOf).join(',')})${param.type.slice(5)}` : param.type);
+const signatureOf = (item: AbiFunction): string => `${item.name}(${item.inputs.map(typeOf).join(',')})`;
+
+/** The function with only the parameter names `keep` accepts, the rest removed, so those arguments show by type. */
+function renamed(item: AbiFunction, keep: (name: string) => boolean): AbiFunction {
+  const visit = (param: AbiParameter): AbiParameter => {
+    const components = (param as { components?: readonly AbiParameter[] }).components;
+    return { ...param, name: param.name && keep(param.name) ? param.name : '', ...(components ? { components: components.map(visit) } : {}) } as AbiParameter;
+  };
+  return { ...item, inputs: item.inputs.map(visit) };
+}
+
+/**
+ * A name that reads as one identifier, so it cannot make one argument look like two, and is not a
+ * property every object already has, such as __proto__, which would show the prototype instead.
+ */
+const IDENTIFIER = /^[A-Za-z_$][\w$]{0,63}$/;
+const shownName = (name: string): boolean => IDENTIFIER.test(name) && !(name in Object.prototype);
+
+/** A parameter name used twice in one list, at any depth, which would let one value hide another. */
+function repeatedName(params: readonly AbiParameter[]): string | undefined {
+  const names = params.map(param => param.name).filter((name): name is string => Boolean(name));
+  const repeated = names.find((name, index) => names.indexOf(name) !== index);
+  if (repeated) return repeated;
+  for (const param of params) {
+    const components = (param as { components?: readonly AbiParameter[] }).components;
+    const inner = components && repeatedName(components);
+    if (inner) return inner;
+  }
+  return undefined;
+}
+
+function need<T>(value: T | undefined, name: string, kind: string): T {
+  if (value === undefined || value === '') throw new EvmError('INVALID_INPUT', `${kind} needs ${name}`, `Pass ${name}`);
+  return value;
+}
+
+/** Fields that belong to another kind are refused, so a misread request is not prepared as something else. */
+function refuseOthers(request: Input, allowed: Array<keyof Input>): void {
+  const extra = (['to', 'token', 'spender', 'amount', 'function', 'args', 'value'] as const).filter(name => request[name] !== undefined && !allowed.includes(name));
+  if (extra.length) throw new EvmError('INVALID_INPUT', `${extra.join(', ')} do not apply to ${request.kind}`, `Leave out ${extra.join(', ')}`);
+}
+
+/** The function a call names, with its arguments encoded; every check that needs no network. */
+function callFunction(request: Input): { item: AbiFunction; data: Hex } {
+  const item = parseFunction(need(request.function, 'function', 'call')).item;
+  if (!item) throw new EvmError('INVALID_INPUT', `${request.function} has no parameter types`, "Pass the function with its parameter types, such as 'deposit(uint256,address)'");
+  const selector = toFunctionSelector(item);
+  const kind = OWN_KIND[selector];
+  if (kind) {
+    throw new EvmError('INVALID_INPUT', `${item.name} is prepared with kind '${kind}', for an ERC-20 token`,
+      `Use kind '${kind}', which names the token and amount for the signer; an NFT ${item.name} is not supported yet`);
+  }
+  // A function sharing a flagged selector runs as the flagged one on a contract that has it, so it is refused rather than read the request's way.
+  const flagged = FLAGGED[selector];
+  if (flagged && signatureOf(item) !== flagged.signature) {
+    throw new EvmError('INVALID_INPUT', `${signatureOf(item)} has selector ${selector}, the same as ${flagged.signature}`, `Pass '${flagged.signature}' if that is the function meant`);
+  }
+  // Names are never shown from a request, but repeated ones are refused anyway, as a sign of a forged signature.
+  const repeated = repeatedName(item.inputs);
+  if (repeated) throw new EvmError('INVALID_INPUT', `${item.name} names more than one parameter ${JSON.stringify(repeated)}`, 'Give each parameter its own name, or leave the names out');
+  const args = request.args ?? [];
+  if (args.length !== item.inputs.length) {
+    throw new EvmError('INVALID_INPUT', `${item.name} takes ${item.inputs.length} arguments, and ${args.length} were given`, 'Pass one argument per parameter');
+  }
+  if (request.value !== undefined && item.stateMutability !== 'payable') {
+    throw new EvmError('INVALID_INPUT', `${item.name} is not declared payable, so it cannot take a value`,
+      `If the function accepts native currency, mark it, as in '${formatAbiItem(item).replace(/^function /, '')} payable'`);
+  }
+  return { item, data: encodeFunctionData({ abi: [item], functionName: item.name, args: item.inputs.map((param, index) => coerce(param, args[index])) }) };
+}
+
+/** Checks the input before any network call. */
+function validate(request: Input): void {
+  parseTarget(request.from);
+  if (request.kind === 'transfer') {
+    refuseOthers(request, ['to', 'token', 'amount']);
+    parseTarget(need(request.to, 'to', 'transfer'));
+    need(request.amount, 'amount', 'transfer');
+    if (request.token !== undefined) contractAddress(request.token);
+  } else if (request.kind === 'approve') {
+    refuseOthers(request, ['token', 'spender', 'amount']);
+    contractAddress(need(request.token, 'token', 'approve'));
+    checkedAddress(need(request.spender, 'spender', 'approve'));
+    need(request.amount, 'amount', 'approve');
+  } else {
+    refuseOthers(request, ['to', 'function', 'args', 'value']);
+    contractAddress(need(request.to, 'to', 'call'));
+    callFunction(request);
+  }
+}
+
+interface Erc20 {
+  address: Address;
+  decimals: number;
+  label: string;
+  /** The total supply, when the token answers it. */
+  supply?: bigint;
+}
+
+async function erc20(pinned: Pinned, value: string): Promise<Erc20> {
+  const address = contractAddress(value);
+  const [decimals, symbol, supply] = await readEach(pinned, [
+    { address, abi: erc20Abi, functionName: 'decimals' },
+    { address, abi: erc20Abi, functionName: 'symbol' },
+    { address, abi: erc20Abi, functionName: 'totalSupply' },
+  ]);
+  if (typeof decimals !== 'number' || decimals > 255) {
+    throw new EvmError('INVALID_INPUT', `${address} ${pinned.at} does not answer decimals() as an ERC-20 token`, 'Check the token address; inspect says what it is');
+  }
+  return { address, decimals, label: tokenLabel(symbol, address), ...(typeof supply === 'bigint' ? { supply } : {}) };
+}
+
+/** An ERC-20 amount as the summary states it: formatted, with the integer the calldata carries. */
+function tokenAmount(raw: bigint, token: Erc20): string {
+  return `${grouped(amount(raw, token.decimals).formatted)} ${token.label} [${raw} base units, ${token.decimals} decimals]`;
+}
+
+/** What a native transfer runs: nothing for a plain account, code for a contract or a delegated account. */
+async function recipientCode(pinned: Pinned, recipient: Address): Promise<string[]> {
+  const code = await pinned.client.getCode({ address: recipient, blockNumber: pinned.blockNumber }) ?? '0x';
+  if (code === '0x') return [];
+  if (code.toLowerCase().startsWith('0xef0100')) return [`The recipient delegates its account to contract code (EIP-7702), which runs when it receives ${pinned.chain.nativeCurrency.symbol}.`];
+  return [`The recipient is a contract: sending it ${pinned.chain.nativeCurrency.symbol} runs its code, and it may have no way to send it back.`];
+}
+
+/** Recipients that lose what they are sent. */
+function recipientWarnings(recipient: Address, token?: Address): string[] {
+  if (recipient === zeroAddress) return ['The recipient is the zero address: whatever is sent there cannot be recovered.'];
+  if (token && recipient === token) return ['The recipient is the token contract itself, where most tokens are locked for good.'];
+  return [];
+}
+
+async function transferPlan(pinned: Pinned, request: Input, recipient: Party): Promise<Plan> {
+  const { chain } = pinned;
+  const to = partyText(recipient, chain.id);
+  if (request.token === undefined) {
+    const value = parseAmount(request.amount!, chain.nativeCurrency.decimals);
+    const sent = amount(value, chain.nativeCurrency.decimals);
+    return {
+      to: recipient.address, data: '0x', value,
+      effect: `send ${grouped(sent.formatted)} ${chain.nativeCurrency.symbol} to ${to}`,
+      warnings: [...recipientWarnings(recipient.address), ...await recipientCode(pinned, recipient.address)],
+      eip681: `ethereum:${recipient.address}@${chain.id}?value=${value}`,
+      abi: [],
+      details: { recipient: recipient.address, ...(recipient.ens ? { recipientEns: recipient.ens } : {}), amount: sent },
+    };
+  }
+  const token = await erc20(pinned, request.token);
+  const raw = parseAmount(request.amount!, token.decimals);
+  const sent = amount(raw, token.decimals);
+  return {
+    to: token.address,
+    data: encodeFunctionData({ abi: erc20Abi, functionName: 'transfer', args: [recipient.address, raw] }),
+    value: 0n,
+    effect: `send ${tokenAmount(raw, token)} to ${to}`,
+    warnings: recipientWarnings(recipient.address, token.address),
+    eip681: `ethereum:${token.address}@${chain.id}/transfer?address=${recipient.address}&uint256=${raw}`,
+    abi: erc20Abi,
+    details: { token: token.address, recipient: recipient.address, ...(recipient.ens ? { recipientEns: recipient.ens } : {}), amount: sent },
+  };
+}
+
+async function approvePlan(pinned: Pinned, request: Input, owner: Address): Promise<Plan> {
+  const token = await erc20(pinned, request.token!);
+  const spender = checkedAddress(request.spender!);
+  const raw = request.amount!.trim().toLowerCase() === 'unlimited' ? maxUint256 : parseAmount(request.amount!, token.decimals);
+  const unlimited = raw >= UNLIMITED;
+  // Short of unlimited, an approval for the whole supply, or for all the sender holds, still lets the spender take everything.
+  const coversSupply = !unlimited && token.supply !== undefined && token.supply > 0n && raw >= token.supply;
+  const [held] = unlimited || coversSupply ? [] : await readEach(pinned, [{ address: token.address, abi: erc20Abi, functionName: 'balanceOf', args: [owner] }]);
+  const coversBalance = typeof held === 'bigint' && held > 0n && raw >= held;
+  return {
+    to: token.address,
+    data: encodeFunctionData({ abi: erc20Abi, functionName: 'approve', args: [spender, raw] }),
+    value: 0n,
+    effect: `let ${spender} spend ${unlimited ? `an unlimited amount of ${token.label} [${raw} base units]` : tokenAmount(raw, token)}`,
+    warnings: unlimited ? [`This is an unlimited approval: ${spender} can move all of the sender's ${token.label}, now and later, until the approval is revoked.`]
+      : coversSupply ? [`This approval covers the token's whole current supply: ${spender} can move all of the sender's ${token.label}, now and later, until it is revoked.`]
+        : coversBalance ? [`This approval covers all the sender holds of ${token.label}: ${spender} can move every token of it until the approval is used or revoked.`] : [],
+    eip681: `ethereum:${token.address}@${pinned.chain.id}/approve?address=${spender}&uint256=${raw}`,
+    abi: erc20Abi,
+    details: { token: token.address, spender, amount: { ...amount(raw, token.decimals), unlimited, ...(coversSupply ? { coversSupply } : {}), ...(coversBalance ? { coversBalance } : {}) } },
+  };
+}
+
+async function callPlan(pinned: Pinned, request: Input): Promise<Plan> {
+  const { chain } = pinned;
+  const to = contractAddress(request.to!);
+  const { item: requested, data } = callFunction(request);
+  if ((await pinned.client.getCode({ address: to, blockNumber: pinned.blockNumber }) ?? '0x') === '0x') {
+    throw new EvmError('INVALID_INPUT', `${to} has no contract code ${pinned.at}`, 'Check the address and the chain; a call there would do nothing, and any value would be lost');
+  }
+  const value = request.value === undefined ? 0n : parseAmount(request.value, chain.nativeCurrency.decimals);
+  const selector = data.slice(0, 10) as Hex;
+  const signature = signatureOf(requested);
+  // Parameter names change nothing that is signed, so the summary takes them only from a verified ABI.
+  const lookup = await verifiedFunctions(chain.id, to, selector);
+  // The contract's own ABI comes first, so an implementation cannot override what the target declares.
+  const verified = lookup.matches[0];
+  if (verified && signatureOf(verified.item) !== signature) {
+    const declared = onchainText(signatureOf(verified.item));
+    throw new EvmError('INVALID_INPUT', `Selector ${selector} on ${to} is ${declared} in its verified ABI, not ${signature}`, `Pass '${declared}' if that is the function meant`);
+  }
+  if (verified && value && verified.item.stateMutability !== 'payable') {
+    throw new EvmError('INVALID_INPUT', `${signature} is not payable in the verified ABI of ${to}, so it cannot take a value`, 'Leave out value');
+  }
+  // Verified names show only as plain identifiers, and not at all if any repeat, since a repeated name decodes as one value.
+  const named = verified && renamed(verified.item, shownName);
+  const shown = named && !repeatedName(named.inputs) ? named : renamed(requested, () => false);
+  // The arguments as the calldata encodes them; a call too long to show in full is refused, never cut.
+  // Decoded by position, without names, so no name can stand in for a value; names are attached as the values are shown.
+  const { args = [] } = decodeFunctionData({ abi: [renamed(shown, () => false)], data });
+  const cut: Cut = { truncated: false };
+  const shownArgs = shown.inputs.map((param, index) => jsonValue(param, args[index], cut, signedText));
+  if (cut.truncated) {
+    throw new EvmError('INVALID_INPUT', `An argument to ${signature} is too long to show in full: strings over ${MAX_SHOWN_STRING} characters, arrays over ${MAX_OUTPUT_ITEMS} items `
+      + `and bytes over ${MAX_OUTPUT_BYTES} bytes are refused`, 'prepare shows all of what is signed or nothing; split the call into smaller ones');
+  }
+  const listed = shown.inputs.map((param, index) => `${param.name ? onchainText(param.name) : typeOf(param)} = ${JSON.stringify(shownArgs[index])}`).join(', ');
+  const sent = amount(value, chain.nativeCurrency.decimals);
+  const flagged = FLAGGED[selector]?.warn(args);
+  const inner = innerCalls(data);
+  const unverified = verified ? undefined : lookup.verified
+    ? `The verified ABI of ${to} has no function ${signature}, so that name comes from the request, and the call may reach the contract's fallback function instead.`
+    : `${to} has no verified source${lookup.explorerUnavailable ? ' that an explorer could confirm just now' : ''}, so the name ${signature} comes from the request and cannot be checked; arguments are shown by type.`;
+  const warnings = [
+    ...(flagged ? [flagged] : []),
+    ...(inner.length ? [`This call carries ${inner.join(', ')} inside its arguments, which can move or approve tokens, change who controls a contract, or run other code as it; those inner calls are not decoded here.`] : []),
+    ...(value ? [`This call sends ${grouped(sent.formatted)} ${chain.nativeCurrency.symbol} to the contract.`] : []),
+    ...(unverified ? [unverified] : []),
+  ];
+  return {
+    to,
+    data,
+    value,
+    effect: `call ${signature} (selector ${selector}) on ${to} with ${listed || 'no arguments'}${value ? `, sending ${grouped(sent.formatted)} ${chain.nativeCurrency.symbol}` : ''}`,
+    warnings,
+    abi: verified ? verified.abi : [requested],
+    details: {
+      contract: to, function: signature, selector, args: shownArgs, value: sent,
+      verifiedAbi: verified ? { source: verified.provider, ...(verified.address !== to ? { implementation: verified.address } : {}) } : null,
+    },
+  };
+}
+
+type Check = { status: 'ok'; gasEstimate: string } | { status: 'reverts' | 'insufficient funds'; reason: string };
+
+const insufficientFunds = (error: unknown): boolean => {
+  const seen = new Set<unknown>();
+  for (let current = error; current instanceof Error && !seen.has(current); current = current.cause) {
+    seen.add(current);
+    if (current.name === 'InsufficientFundsError') return true;
+  }
+  return false;
+};
+
+/**
+ * Asks the node for a gas estimate at the pinned block, which runs the transaction once. A
+ * successful estimate says only that it did not revert as of that block, not what it changes. A
+ * revert and a sender short of native currency are answers; any other failure is an error, so a
+ * flaky node never reads as a verdict on the transaction.
+ */
+async function check(pinned: Pinned, from: Address, plan: Plan): Promise<Check> {
+  try {
+    const gas = await pinned.client.estimateGas({ account: from, to: plan.to, data: plan.data, value: plan.value, blockNumber: pinned.blockNumber });
+    return { status: 'ok', gasEstimate: gas.toString() };
+  } catch (error) {
+    if (insufficientFunds(error)) return { status: 'insufficient funds', reason: `${from} does not hold enough ${pinned.chain.nativeCurrency.symbol} for the value and the gas` };
+    const decoded = decodedRevert(error, plan.abi);
+    if (decoded) return { status: 'reverts', reason: `it would revert with ${decoded}` };
+    const evmError = toEvmError(error);
+    if (evmError.code === 'CONTRACT_REVERTED') return { status: 'reverts', reason: 'it would revert without a reason' };
+    throw evmError;
+  }
+}
+
+/** The current fee per gas, refusing an endpoint that reports zero, which no live chain charges. */
+async function feePerGas(pinned: Pinned): Promise<{ fields: Record<string, string>; max: bigint }> {
+  const fees = await pinned.client.estimateFeesPerGas().catch(error => { throw toEvmError(error); });
+  const max = fees.maxFeePerGas ?? fees.gasPrice ?? 0n;
+  if (max === 0n) {
+    throw new EvmError('RPC_ERROR', `The endpoint for ${pinned.chain.name} reports a gas price of 0`, 'Set EVM_RPC_<chainId> to a live endpoint for this chain; a zero price means a local or misconfigured node');
+  }
+  const fields: Record<string, string> = fees.maxFeePerGas !== undefined
+    ? { maxFeePerGas: fees.maxFeePerGas.toString(), maxPriorityFeePerGas: String(fees.maxPriorityFeePerGas ?? 0n) }
+    : { gasPrice: max.toString() };
+  return { fields, max };
+}
+
+/** A Safe Transaction Builder batch file, for a sender that is a Safe. It is dated by the checked block. */
+function safeBatch(pinned: Pinned, from: Address, plan: Plan) {
+  return {
+    version: '1.0',
+    chainId: String(pinned.chain.id),
+    createdAt: Number(pinned.timestamp) * 1000,
+    meta: { name: 'Prepared transaction', description: [...plan.warnings, `Prepared to ${plan.effect}.`].join(' '), txBuilderVersion: '1.16.5', createdFromSafeAddress: from },
+    transactions: [{ to: plan.to, value: plan.value.toString(), data: plan.data, contractMethod: null, contractInputsValues: null }],
+  };
+}
+
+/** cast send for the same transaction, from the checked sender; the human adds the RPC URL and a signer. */
+function castCommand(pinned: Pinned, from: Address, plan: Plan): string {
+  const parts = ['cast send', `--chain ${pinned.chain.id}`, `--rpc-url <${pinned.chain.name} RPC URL>`, `--from ${from}`, plan.to];
+  if (plan.data !== '0x') parts.push(plan.data);
+  if (plan.value) parts.push(`--value ${plan.value}`);
+  return parts.join(' ');
+}
+
+export const prepareTool = defineTool({
+  name: 'prepare',
+  title: 'Prepare transaction',
+  description: 'Builds an unsigned transaction for a transfer (native or ERC-20), an ERC-20 approval or a contract call, and hands it off for the '
+    + 'human to sign in their own wallet: an EIP-681 link, a cast send command, a Safe Transaction Builder file and the raw fields. The summary shows '
+    + "all of what is signed, a call's decoded arguments too, with parameter names only from a verified ABI; a call too long to show in full is refused. "
+    + 'It states risks first, such as an unlimited approval, a token call inside a multicall, or an upgrade. Off mainnet, an ENS name resolves through '
+    + 'its record for that chain. It asks the node for a gas estimate, which shows whether it would revert as of the latest block, but does not '
+    + 'simulate its effects. Nothing is signed or sent.',
+  input,
+  hints: READ_ONLY,
+  async run(request): Promise<ToolResult> {
+    validate(request);
+    const pinned = await pinBlock(request.chain);
+    const { chain } = pinned;
+    // Everything below is stamped with this chain id, so the endpoint must be serving that chain.
+    const reported = await pinned.client.getChainId().catch(error => { throw toEvmError(error); });
+    if (reported !== chain.id) {
+      throw new EvmError('RPC_CONFIG_INVALID', `The endpoint for ${chain.name} serves chain ${reported}, not ${chain.id}`, `Set EVM_RPC_${chain.id} to an endpoint for ${chain.name}`);
+    }
+    // Funds move on this chain, so a name resolves through its record for this chain, not its Ethereum address.
+    const party = (value: string) => resolveParty(parseTarget(value), chain.id, pinned.blockNumber, { forChain: true });
+    const sender = await party(request.from);
+    const plan = request.kind === 'transfer' ? await transferPlan(pinned, request, await party(request.to!))
+      : request.kind === 'approve' ? await approvePlan(pinned, request, sender.address)
+        : await callPlan(pinned, request);
+    const [checked, fees] = await Promise.all([check(pinned, sender.address, plan), feePerGas(pinned)]);
+    const maxCost = checked.status === 'ok' ? amount(BigInt(checked.gasEstimate) * fees.max, chain.nativeCurrency.decimals) : undefined;
+    const verdict = checked.status === 'ok'
+      ? `The node's gas estimate ${pinned.at} did not revert: about ${BigInt(checked.gasEstimate).toLocaleString('en-US')} gas, up to `
+        + `${grouped(maxCost!.formatted)} ${chain.nativeCurrency.symbol} at current fees${chain.sourceId ? ', plus the fee for posting it to the L1' : ''}.`
+      : `Checked ${pinned.at}: ${checked.reason}. Fix that before sending.`;
+    const lines = [
+      ...plan.warnings,
+      `Prepared for ${partyText(sender, chain.id)} to ${plan.effect}, on ${chain.name} (chain ${chain.id}).`,
+      `${verdict} Its effects were not simulated. Nothing was signed or sent.`,
+      `To sign it from ${sender.address}: ${plan.eip681 ? 'open the EIP-681 link in a wallet with that account selected, ' : ''}run the cast command with an RPC URL `
+        + 'and a signer such as --ledger, or load the Safe Transaction Builder file in the Safe app. The wallet sets the nonce and gas limit; the raw fields are in the result.',
+    ];
+    return {
+      summary: lines.join('\n'),
+      data: {
+        kind: request.kind,
+        from: sender.address,
+        ...(sender.ens ? { fromEns: sender.ens } : {}),
+        ...plan.details,
+        ...(plan.warnings.length ? { warnings: plan.warnings } : {}),
+        check: checked,
+        simulated: false,
+        transaction: { chainId: chain.id, from: sender.address, to: plan.to, data: plan.data, value: plan.value.toString() },
+        fees: { ...fees.fields, ...(maxCost ? { maxCost } : {}) },
+        handoff: {
+          ...(plan.eip681 ? { eip681: plan.eip681 } : {}),
+          cast: castCommand(pinned, sender.address, plan),
+          safeTransactionBuilder: safeBatch(pinned, sender.address, plan),
+        },
+      },
+      meta: pinned.meta(),
+    };
+  },
+});

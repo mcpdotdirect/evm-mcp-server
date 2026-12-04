@@ -39,6 +39,8 @@ export interface FakeChain {
   /** Makes a call to Multicall3 revert as a whole, as an out-of-gas batch would. */
   failMulticall?: boolean;
   blockNumber?: bigint;
+  /** The chain id eth_chainId reports, for an endpoint serving another chain than the one asked for. */
+  chainId?: number;
   /** eth_getTransactionByHash and eth_getTransactionReceipt answers by lower-case hash, as JSON-RPC objects; a missing hash is null. */
   transactions?: Record<string, { tx: Record<string, unknown>; receipt?: Record<string, unknown> }>;
 }
@@ -66,18 +68,36 @@ export function fakeChain(chain: FakeChain): string[] {
     } catch (error) {
       throw revert(error instanceof Revert ? error.data : "0x");
     }
-    return encodeFunctionResult({ abi: contract.abi, functionName, result } as never);
+    try {
+      return encodeFunctionResult({ abi: contract.abi, functionName, result } as never);
+    } catch {
+      // A function the handler has no answer for reverts, as a contract without it would.
+      throw revert();
+    }
   };
   setTransportProvider((_endpoints, chainId) => custom({
     async request({ method, params }) {
       const args = params as unknown[];
-      if (method === "eth_chainId") return `0x${chainId.toString(16)}`;
+      if (method === "eth_chainId") return `0x${(chain.chainId ?? chainId).toString(16)}`;
       if (method === "eth_getBlockByNumber" || method === "eth_getBlockByHash") {
         return { ...BLOCK, ...(chain.blockNumber === undefined ? {} : { number: `0x${chain.blockNumber.toString(16)}` }) };
       }
       if (method === "eth_getCode") return chain.code?.[(args[0] as string).toLowerCase()] ?? "0x";
       if (method === "eth_getStorageAt") return chain.storage?.[`${(args[0] as string).toLowerCase()}:${args[1]}`] ?? pad("0x0");
       if (method === "eth_getBalance") return `0x${(chain.balances?.[(args[0] as string).toLowerCase()] ?? 0n).toString(16)}`;
+      if (method === "eth_maxPriorityFeePerGas") return "0x1";
+      if (method === "eth_gasPrice") return "0x3b9aca00";
+      if (method === "eth_estimateGas") {
+        if (chain.down === "internal") throw new RpcRequestError({ body: {}, error: { code: -32603, message: "upstream unavailable" }, url: "http://127.0.0.1" });
+        if (chain.down) throw new HttpRequestError({ url: "http://127.0.0.1", status: 503, details: "upstream unavailable" });
+        const { from, to, data = "0x", value = "0x0" } = args[0] as { from: string; to: string; data?: Hex; value?: Hex };
+        if (BigInt(value) > (chain.balances?.[from.toLowerCase()] ?? 0n)) {
+          throw new RpcRequestError({ body: {}, error: { code: -32000, message: "insufficient funds for gas * price + value" }, url: "http://127.0.0.1" });
+        }
+        seen.push(to.toLowerCase());
+        if (data !== "0x" || chain.calls?.[to.toLowerCase()]) answer(to, data);
+        return data === "0x" ? "0x5208" : "0xc350";
+      }
       if (method === "eth_getTransactionByHash") return chain.transactions?.[(args[0] as string).toLowerCase()]?.tx ?? null;
       if (method === "eth_getTransactionReceipt") return chain.transactions?.[(args[0] as string).toLowerCase()]?.receipt ?? null;
       if (method !== "eth_call") throw new Error(`unexpected ${method}`);

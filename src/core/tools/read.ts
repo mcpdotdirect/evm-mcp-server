@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import {
-  erc20Abi, getAddress, isAddress, parseAbiItem, toFunctionSelector, zeroAddress,
+  erc20Abi, parseAbiItem, toFunctionSelector, zeroAddress,
   type Abi, type AbiFunction, type AbiParameter, type Address, type Chain, type Hex, type PublicClient,
 } from 'viem';
 import { formatAbiItem } from 'viem/utils';
 import { positionalErrors, unnamed } from '../abi.js';
+import { checkedAddress, looksLikeAddress } from '../address.js';
 import { EvmError, toolErrorData, type ToolErrorData } from '../errors.js';
 import { findVerifiedContract, type SourceProvider } from '../explorers.js';
 import { onchainText, type ToolResult } from '../output.js';
@@ -218,7 +219,7 @@ export function coerce(param: AbiParameter, value: unknown): unknown {
     throw invalidArg(param, value);
   }
   if (param.type === 'address') {
-    if (typeof value === 'string' && isAddress(value.trim(), { strict: false })) return getAddress(value.trim());
+    if (typeof value === 'string' && looksLikeAddress(value)) return checkedAddress(value);
     throw invalidArg(param, value);
   }
   if (param.type === 'bool') {
@@ -234,7 +235,7 @@ export function coerce(param: AbiParameter, value: unknown): unknown {
     if (typeof value === 'string') return value;
     throw invalidArg(param, value);
   }
-  return value;
+  throw new EvmError('INVALID_INPUT', `Arguments of type ${param.type} are not supported`, 'Use a function whose parameters are integers, addresses, bools, bytes, strings, arrays or tuples');
 }
 
 /** Longer returned arrays are cut to this many items, and longer `bytes` to this many bytes. */
@@ -246,20 +247,24 @@ export interface Cut {
   truncated: boolean;
 }
 
-/** A decoded value as JSON: integers as decimal strings, onchain strings sanitized, long arrays and bytes cut. */
-export function jsonValue(param: AbiParameter, value: unknown, cut: Cut = { truncated: false }): unknown {
+/** How a decoded string is shown: sanitized as onchain text by default. */
+export type TextView = (value: unknown, cut: Cut) => string;
+const asOnchainText: TextView = value => onchainText(value);
+
+/** A decoded value as JSON: integers as decimal strings, strings through `text`, long arrays and bytes cut. */
+export function jsonValue(param: AbiParameter, value: unknown, cut: Cut = { truncated: false }, text: TextView = asOnchainText): unknown {
   const array = /^(.*)\[\d*\]$/.exec(param.type);
   if (array && Array.isArray(value)) {
     if (value.length > MAX_OUTPUT_ITEMS) cut.truncated = true;
-    return value.slice(0, MAX_OUTPUT_ITEMS).map(entry => jsonValue({ ...param, type: array[1] }, entry, cut));
+    return value.slice(0, MAX_OUTPUT_ITEMS).map(entry => jsonValue({ ...param, type: array[1] }, entry, cut, text));
   }
   if (param.type === 'tuple') {
     const components = (param as { components?: readonly AbiParameter[] }).components ?? [];
-    return fields(components, Array.isArray(value) ? value : components.map(component => (value as Record<string, unknown>)?.[component.name ?? '']), cut);
+    return fields(components, Array.isArray(value) ? value : components.map(component => (value as Record<string, unknown>)?.[component.name ?? '']), cut, text);
   }
   // viem decodes integers up to 48 bits as numbers; every integer goes out as a string.
   if (typeof value === 'bigint' || (typeof value === 'number' && /^u?int\d*$/.test(param.type))) return value.toString();
-  if (param.type === 'string') return onchainText(value);
+  if (param.type === 'string') return text(value, cut);
   if (param.type === 'bytes' && typeof value === 'string' && value.length > 2 + 2 * MAX_OUTPUT_BYTES) {
     cut.truncated = true;
     return value.slice(0, 2 + 2 * MAX_OUTPUT_BYTES);
@@ -268,13 +273,14 @@ export function jsonValue(param: AbiParameter, value: unknown, cut: Cut = { trun
 }
 
 /**
- * Several values as an object when every one is named, or else an array. A name every object
- * already has (`__proto__`, `constructor`) also gives the array, so no consumer reads it as one.
+ * Several values as an object when every one has its own name, or else an array, so a repeated
+ * name, or one every object already has (`__proto__`, `constructor`), can never hide a value.
  */
-function fields(params: readonly AbiParameter[], values: readonly unknown[], cut: Cut): unknown {
-  const converted = params.map((param, index) => jsonValue(param, values[index], cut));
-  if (params.length > 0 && params.every(param => param.name && !(onchainText(param.name) in Object.prototype))) {
-    return Object.fromEntries(params.map((param, index) => [onchainText(param.name), converted[index]]));
+export function fields(params: readonly AbiParameter[], values: readonly unknown[], cut: Cut, text: TextView = asOnchainText): unknown {
+  const converted = params.map((param, index) => jsonValue(param, values[index], cut, text));
+  const names = params.map(param => (param.name ? onchainText(param.name) : ''));
+  if (params.length > 0 && names.every(name => name && !(name in Object.prototype)) && new Set(names).size === names.length) {
+    return Object.fromEntries(names.map((name, index) => [name, converted[index]]));
   }
   return converted;
 }

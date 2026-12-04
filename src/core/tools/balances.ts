@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { erc20Abi, getAddress, isAddress, maxUint256, parseAbi, type Address } from 'viem';
-import { ENS_CHAIN_ID, parseTarget, resolveName, type Target } from '../ens.js';
+import { erc20Abi, maxUint256, parseAbi, type Address } from 'viem';
+import { checkedAddress } from '../address.js';
+import { parseTarget, partyText, resolveParty, type Party } from '../ens.js';
 import { EvmError } from '../errors.js';
 import { amount, grouped, onchainText, tokenLabel, type Amount, type ToolResult } from '../output.js';
 import { defineTool, READ_ONLY } from '../tool.js';
@@ -43,33 +44,7 @@ interface TokenBalance {
   error?: string;
 }
 
-interface Owner {
-  address: Address;
-  /** The ENS name the address was resolved from. */
-  ens?: string;
-}
-
-async function owned(pinned: Pinned, target: Target): Promise<Owner> {
-  if (target.address) return { address: target.address };
-  return { address: await resolveName(target.name, pinned.chain.id === ENS_CHAIN_ID ? pinned.blockNumber : undefined), ens: target.name };
-}
-
-/** How the summary names the owner: the ENS name it came from, and where that name was read. */
-function ownerText(pinned: Pinned, owner: Owner): string {
-  if (!owner.ens) return owner.address;
-  const when = pinned.chain.id === ENS_CHAIN_ID ? '' : ', read on Ethereum mainnet at its latest block';
-  return `"${onchainText(owner.ens)}" (${owner.address}${when})`;
-}
-
-function spenderOf(value: string): Address {
-  const trimmed = value.trim();
-  if (!isAddress(trimmed, { strict: false })) {
-    throw new EvmError('INVALID_INPUT', `${JSON.stringify(onchainText(trimmed.slice(0, 80)))} is not an address`, 'Pass the spender as a 0x address of 40 hex characters');
-  }
-  return getAddress(trimmed);
-}
-
-async function holdings(pinned: Pinned, holder: Owner, tokens: Address[], spender?: Address): Promise<ToolResult> {
+async function holdings(pinned: Pinned, holder: Party, tokens: Address[], spender?: Address): Promise<ToolResult> {
   const { client, blockNumber, chain } = pinned;
   const owner = holder.address;
   const perToken = spender ? 4 : 3;
@@ -91,7 +66,7 @@ async function holdings(pinned: Pinned, holder: Owner, tokens: Address[], spende
     };
   });
   const nativeAmount = amount(native, chain.nativeCurrency.decimals);
-  const lines = [`${ownerText(pinned, holder)} ${pinned.at} holds ${grouped(nativeAmount.formatted)} ${chain.nativeCurrency.symbol}.`];
+  const lines = [`${partyText(holder, pinned.chain.id)} ${pinned.at} holds ${grouped(nativeAmount.formatted)} ${chain.nativeCurrency.symbol}.`];
   for (const entry of balances) {
     const label = tokenLabel(entry.symbol, entry.address);
     if (entry.error) {
@@ -110,7 +85,7 @@ async function holdings(pinned: Pinned, holder: Owner, tokens: Address[], spende
   };
 }
 
-async function nft(pinned: Pinned, contract: Address, tokenId: bigint, given?: Owner): Promise<ToolResult> {
+async function nft(pinned: Pinned, contract: Address, tokenId: bigint, given?: Party): Promise<ToolResult> {
   const { client, blockNumber, chain } = pinned;
   const owner = given?.address;
   const call = <T>(functionName: 'supportsInterface' | 'ownerOf' | 'tokenURI' | 'uri' | 'balanceOf' | 'name', args: readonly unknown[] = []) =>
@@ -120,8 +95,8 @@ async function nft(pinned: Pinned, contract: Address, tokenId: bigint, given?: O
   if (is1155 && !is721) {
     const [uri, balance] = await Promise.all([call<string>('uri', [tokenId]), owner ? call<bigint>('balanceOf', [owner, tokenId]) : undefined]);
     const held = !given ? '' : balance === undefined
-      ? ` balanceOf did not answer for ${ownerText(pinned, given)}.`
-      : ` ${ownerText(pinned, given)} holds ${grouped(balance.toString())}.`;
+      ? ` balanceOf did not answer for ${partyText(given, pinned.chain.id)}.`
+      : ` ${partyText(given, pinned.chain.id)} holds ${grouped(balance.toString())}.`;
     return {
       summary: `${label} is an ERC-1155 token${uri ? ` with URI "${onchainText(uri)}"` : ''}.${held} Read ${pinned.at}.`,
       data: { contract, tokenId: tokenId.toString(), standard: 'ERC-1155', ...(name ? { name: onchainText(name) } : {}), ...(uri ? { uri: onchainText(uri) } : {}), ...(owner ? { owner, balance: balance?.toString() ?? null } : {}) },
@@ -137,7 +112,7 @@ async function nft(pinned: Pinned, contract: Address, tokenId: bigint, given?: O
   const uri = await call<string>('tokenURI', [tokenId]);
   const owns = owner === undefined ? undefined : holder.toLowerCase() === owner.toLowerCase();
   return {
-    summary: `${label} is an ERC-721 token owned by ${holder}${owns === undefined ? '' : owns ? ', which is the given owner' : `, not ${ownerText(pinned, given!)}`}`
+    summary: `${label} is an ERC-721 token owned by ${holder}${owns === undefined ? '' : owns ? ', which is the given owner' : `, not ${partyText(given!, pinned.chain.id)}`}`
       + `${uri ? `, with token URI "${onchainText(uri)}"` : ''}. Read ${pinned.at}.`,
     data: { contract, tokenId: tokenId.toString(), standard: 'ERC-721', ...(name ? { name: onchainText(name) } : {}), holder, ...(uri ? { tokenURI: onchainText(uri) } : {}), ...(owns === undefined ? {} : { ownedByOwner: owns }) },
     meta: pinned.meta(),
@@ -164,11 +139,11 @@ export const balancesTool = defineTool({
     const id = tokenId === undefined ? undefined : BigInt(tokenId);
     if (id !== undefined && id > maxUint256) throw new EvmError('INVALID_INPUT', `Token id ${tokenId} is larger than a uint256`, 'Pass the token id as a decimal string below 2^256');
     const tokenAddresses = tokens.map(contractAddress);
-    const spenderAddress = spender === undefined ? undefined : spenderOf(spender);
+    const spenderAddress = spender === undefined ? undefined : checkedAddress(spender);
     const nftAddress = contract === undefined ? undefined : contractAddress(contract);
     const target = owner === undefined ? undefined : parseTarget(owner);
     const pinned = await pinBlock(chain, block);
-    const ownerAddress = target === undefined ? undefined : await owned(pinned, target);
+    const ownerAddress = target === undefined ? undefined : await resolveParty(target, pinned.chain.id, pinned.blockNumber);
     return nftAddress ? nft(pinned, nftAddress, id!, ownerAddress) : holdings(pinned, ownerAddress!, tokenAddresses, spenderAddress);
   },
 });

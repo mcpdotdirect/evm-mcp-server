@@ -67,6 +67,7 @@ All services are exposed through a consistent interface of MCP tools, resources,
 - **What a transaction did**: who called which function, decoded from the verified ABI, with its ERC-20, ERC-721 and ERC-1155 transfers and approvals and its fee
 - **Why it reverted**, replayed at the previous block, with the revert reason or custom error decoded
 - **Pending transactions** reported as such, so an agent can ask again
+- **Prepared transactions** for transfers, approvals and contract calls, checked against the node and handed to the human's own wallet unsigned
 - **Errors that name the next step**, with a stable code and whether a retry may help
 
 ### AI-Guided Workflows (Prompts)
@@ -164,7 +165,7 @@ The server uses the following environment variables. All of them are optional.
 
 #### Wallet keys
 
-No v3 tool reads a wallet, so leave `EVM_PRIVATE_KEY` and `EVM_MNEMONIC` unset. v2's six signing tools are removed, and a sending path with human confirmation and a mandatory spending policy is planned (see `docs/v3-design.md`). If either variable is set, its value, and the key derived from a mnemonic at `EVM_ACCOUNT_INDEX`, are redacted from every tool result and log line.
+No v3 tool reads a wallet, so leave `EVM_PRIVATE_KEY` and `EVM_MNEMONIC` unset. v2's six signing tools are removed. `prepare` builds an unsigned transaction for the human to sign in their own wallet, and a sending path with human confirmation and a mandatory spending policy is planned (see `docs/v3-design.md`). If either variable is set, its value, and the key derived from a mnemonic at `EVM_ACCOUNT_INDEX`, are redacted from every tool result and log line.
 
 #### Explorer API key (optional)
 
@@ -391,7 +392,7 @@ const result = await client.callTool({
 
 ### Tools
 
-The server provides 7 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-design.md`). `inspect` takes an ENS name as its target and `balances` as its owner; the other tools take 0x addresses.
+The server provides 8 MCP tools for agents, moving to ten in 3.0 (see `docs/v3-design.md`). `inspect` takes an ENS name as its target, `balances` as its owner, and `prepare` as its sender and a transfer's recipient; the other tools take 0x addresses.
 
 #### Chains
 
@@ -423,6 +424,7 @@ Every tool answers in the 3.0 format: the text is a short summary, and `structur
 | Tool Name | Description | Key Parameters |
 | --------- | ----------- | -------------- |
 | `explain_tx` | What a transaction did: who called which function (named from the verified ABI), the ERC-20, ERC-721 and ERC-1155 transfers and approvals it logged (50 shown, with `truncated` set past that), its fee, and why it reverted, replayed at the previous block. A transaction not yet in a block is reported as pending. Native transfers made inside contract calls are not shown, and token events are as the emitting contract logged them, so a malicious contract can log transfers that never happened | `chain`, `hash` |
+| `prepare` | An unsigned transaction for a native or ERC-20 transfer, an ERC-20 approval or a contract call by signature. The summary shows all of what is signed: ERC-20 amounts with their base units, and a call's decoded arguments with hidden and blank-looking characters made visible. Parameter names come only from the contract's verified ABI, so a call to an unverified contract is shown by type, and a call too long to show in full is refused. Risks come first: an unlimited approval or one covering the whole supply or all the sender holds, `setApprovalForAll`, permits, Permit2, NFT transfers, upgrades, ownership and Safe changes, batches and smart account calls, a token call carried anywhere in a call's arguments, native currency sent to a contract, and a recipient that loses funds. `transfer` and `approve` called through `call` are refused in favour of their own kinds, and a function sharing a flagged selector is refused. Off Ethereum mainnet, an ENS name resolves through its record for that chain, and a name without one is refused. The endpoint must report the chain asked for. The node's gas estimate shows whether it would revert as of the latest block, and the fee is estimated; its effects are not simulated. Handed off as an EIP-681 link (transfers and approvals), a `cast send` command, a Safe Transaction Builder file and the raw fields. Nothing is signed or sent | `chain`, `from`, `kind`, `to`, `token`, `spender`, `amount`, `function`, `args`, `value` |
 
 ### Resources
 
@@ -434,7 +436,7 @@ The server exposes one MCP resource, for clients that let a person browse refere
 
 ## 🔒 Security
 
-**This server does not sign or send.** v2's tools that signed messages and sent transactions without confirmation are removed in v3. No tool reads a configured `EVM_PRIVATE_KEY` or `EVM_MNEMONIC`.
+**This server does not sign or send.** v2's tools that signed messages and sent transactions without confirmation are removed in v3. `prepare` returns an unsigned transaction, and the human signs it in their own wallet after reading what it does. No tool reads a configured `EVM_PRIVATE_KEY` or `EVM_MNEMONIC`.
 
 **Never expose HTTP mode publicly.** The HTTP transport has no authentication. It only binds to loopback, refuses to start if `MCP_HOST` or an `MCP_ALLOWED_HOSTS` entry is anything else, and rejects any request whose `Host` or `Origin` header is not an allowed hostname, which stops a web page in your browser from driving it through DNS rebinding. Remote serving with authentication is planned for a later release.
 
