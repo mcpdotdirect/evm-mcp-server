@@ -134,6 +134,8 @@ const ChainsFileSchema = z.object({
 interface Registry {
   byId: Map<number, Chain>;
   byName: Map<string, number>;
+  /** Ids whose chain came from the chains file, so its URLs are the operator's and may be keyed. */
+  fromFile: Set<number>;
 }
 
 let registry: Registry | undefined;
@@ -196,6 +198,7 @@ export function isPublicHttpsUrl(url: string): boolean {
 function buildRegistry(env: NodeJS.ProcessEnv): Registry {
   const byId = new Map<number, Chain>();
   const byName = new Map<string, number>();
+  const fromFile = new Set<number>();
 
   const exports = (Object.entries(viemChains) as Array<[string, unknown]>)
     .filter((entry): entry is [string, Chain] => isChain(entry[1]))
@@ -213,6 +216,7 @@ function buildRegistry(env: NodeJS.ProcessEnv): Registry {
     const entries = loadChainsFile(file);
     assertNoDuplicates(file, entries);
     for (const entry of entries) {
+      fromFile.add(entry.id);
       byId.set(entry.id, defineChain({
         id: entry.id,
         name: entry.name,
@@ -225,7 +229,7 @@ function buildRegistry(env: NodeJS.ProcessEnv): Registry {
       for (const name of [entry.name, ...entry.aliases]) byName.set(name.toLowerCase(), entry.id);
     }
   }
-  return { byId, byName };
+  return { byId, byName, fromFile };
 }
 
 function assertNoDuplicates(path: string, entries: z.infer<typeof ChainsFileSchema>['chains']): void {
@@ -313,6 +317,17 @@ export function getChain(chainIdentifier: number | string = DEFAULT_CHAIN_ID): C
     throw unknownChain(chainIdentifier);
   }
   return chain;
+}
+
+/** True when the chain was added or replaced by the chains file. */
+export function isChainFromFile(chainId: number): boolean {
+  return getRegistry().fromFile.has(chainId);
+}
+
+/** Every chains-file RPC URL with its label (`EVM_CHAINS_FILE#1`), for redaction. */
+export function getChainsFileUrls(): Array<{ url: string; label: string }> {
+  const { byId, fromFile } = getRegistry();
+  return [...fromFile].flatMap(id => (byId.get(id)?.rpcUrls.default.http ?? []).map((url, index) => ({ url, label: `${CHAINS_FILE_ENV}#${index + 1}` })));
 }
 
 /**

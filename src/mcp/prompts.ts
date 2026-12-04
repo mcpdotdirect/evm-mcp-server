@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { withRedaction } from "./redaction.js";
 import { z } from "zod";
 
 /**
@@ -15,7 +16,8 @@ import { z } from "zod";
  *
  * @param server The MCP server instance
  */
-export function registerEVMPrompts(server: McpServer) {
+export function registerEVMPrompts(mcpServer: McpServer) {
+  const server = withRedaction(mcpServer);
   // ============================================================================
   // TRANSACTION PROMPTS
   // ============================================================================

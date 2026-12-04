@@ -269,7 +269,14 @@ The HTTP server reads these environment variables:
 - `MCP_PORT`: port to listen on (default `3001`).
 - `MCP_ALLOWED_HOSTS`: comma-separated extra hostnames to accept in the `Host` and `Origin` headers, written as bare names or addresses without a scheme or port (`mcp.internal`, not `http://mcp.internal:3001`). By default only localhost names are accepted, plus `MCP_HOST` when it is a specific address. The server refuses to start if an entry has a port or scheme.
 
-Tools use Ethereum mainnet when `network` is omitted. An unrecognised network name is an error, never a silent switch to mainnet. Chain and RPC definitions live in `src/core/chains.ts`.
+### Chains and RPC endpoints
+
+Tools use Ethereum mainnet when `network` is omitted. Any chain viem ships with a public https RPC resolves by chain id or name (`base`, `8453`, `hyperEvm`). An unrecognised network is an error, never a silent switch to mainnet.
+
+- `EVM_RPC_<chainId>`: your own RPC endpoints for a chain, comma-separated (so a URL cannot itself contain a comma) and tried in order when one fails to answer, for example `EVM_RPC_8453="https://base-mainnet.g.alchemy.com/v2/KEY,https://mainnet.base.org"`. Without it a chain uses viem's public default, which can be rate-limited.
+- `EVM_CHAINS_FILE`: path to a JSON file of chains to add, or to replace viem's definition of: `{ "chains": [{ "id": 777, "name": "My Chain", "aliases": ["mychain"], "nativeCurrency": { "name": "Ether", "symbol": "ETH", "decimals": 18 }, "rpcUrls": ["https://rpc.mychain.example"] }] }`. This is also how to reach a local node such as anvil.
+
+RPC URLs often carry API keys, so tools never show them: outputs and errors name an endpoint by its label (`EVM_RPC_8453#1`, `EVM_CHAINS_FILE#1` or `public`), and configured URLs, private keys, mnemonics and the Etherscan key are scrubbed from every tool result.
 
 ## 🚀 Usage
 

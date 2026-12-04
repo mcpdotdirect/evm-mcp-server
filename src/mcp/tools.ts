@@ -1,11 +1,13 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { getSupportedNetworks, getRpcUrl } from "../core/chains.js";
+import { getSupportedNetworks } from "../core/chains.js";
+import { getEndpointLabels } from "../core/rpc.js";
 import * as services from "../core/services/index.js";
 import { isSigningEnabled } from "../core/signing.js";
 import { signingDisabledResult, SIGNING_DESCRIPTION_NOTE } from "./signing.js";
 import { type Address, type Hex, type Hash } from 'viem';
 import { normalize } from 'viem/ens';
+import { withRedaction } from "./redaction.js";
 
 /**
  * Register all EVM-related tools with the MCP server
@@ -24,7 +26,8 @@ import { normalize } from 'viem/ens';
  *
  * @param server The MCP server instance
  */
-export function registerEVMTools(server: McpServer) {
+export function registerEVMTools(mcpServer: McpServer) {
+  const server = withRedaction(mcpServer);
   // Helpers are now imported from services/wallet.ts
   const { getConfiguredPrivateKey, getWalletAddressFromKey, getConfiguredWallet } = services;
 
@@ -73,7 +76,7 @@ export function registerEVMTools(server: McpServer) {
   server.registerTool(
     "get_chain_info",
     {
-      description: "Get information about an EVM network: chain ID, current block number, and RPC endpoint",
+      description: "Get information about an EVM network: chain ID, current block number, and which RPC endpoints it uses (by label; URLs are never shown)",
       inputSchema: {
         network: z.string().optional().describe("Network name (e.g., 'ethereum', 'optimism', 'arbitrum', 'base') or chain ID. Defaults to Ethereum mainnet.")
       },
@@ -89,12 +92,12 @@ export function registerEVMTools(server: McpServer) {
       try {
         const chainId = await services.getChainId(network);
         const blockNumber = await services.getBlockNumber(network);
-        const rpcUrl = getRpcUrl(network);
+        const rpc = getEndpointLabels(network);
 
         return {
           content: [{
             type: "text",
-            text: JSON.stringify({ network, chainId, blockNumber: blockNumber.toString(), rpcUrl }, null, 2)
+            text: JSON.stringify({ network, chainId, blockNumber: blockNumber.toString(), rpc }, null, 2)
           }]
         };
       } catch (error) {

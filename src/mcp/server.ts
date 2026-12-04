@@ -4,6 +4,7 @@ import { registerEVMTools } from "./tools.js";
 import { registerEVMPrompts } from "./prompts.js";
 import { getSupportedNetworks, loadChainRegistry } from "../core/chains.js";
 import { isSigningEnabled, SIGNING_FLAG } from "../core/signing.js";
+import { redactSecrets } from "../core/rpc.js";
 
 // Create and start the MCP server
 async function startServer() {
@@ -50,7 +51,7 @@ async function startServer() {
 
     return server;
   } catch (error) {
-    console.error("Failed to initialize server:", error instanceof Error ? error.message : error);
+    console.error(`Failed to initialize server: ${redactSecrets(error instanceof Error ? error.message : String(error))}`);
     process.exit(1);
   }
 }
