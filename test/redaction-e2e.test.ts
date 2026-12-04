@@ -7,7 +7,7 @@
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { isNFTOwner } from "../src/core/services/balance.js";
 import { setTransportProvider } from "../src/core/services/clients.js";
-import { callToolOverHttp, openSession, RUNTIMES, startHttpServer } from "./helpers.js";
+import { callToolOverHttp, RUNTIMES, startHttpServer } from "./helpers.js";
 
 const USER = "rpcuser0123456789";
 const PASSWORD = "SUPERS3CRETPASSWORD99";
@@ -47,8 +47,7 @@ describe("an echoing RPC endpoint leaks nothing through a tool result", () => {
       test(`[${runtime}] ${name}`, async () => {
         const server = await startHttpServer({ EVM_RPC_8453: url }, runtime);
         try {
-          const sessionId = await openSession(server.port);
-          const message = await callToolOverHttp(server.port, sessionId, "get_latest_block", { network: "base" });
+          const message = await callToolOverHttp(server.port, "get_latest_block", { network: "base" });
           const text = JSON.stringify(message);
           expect(text).toContain("EVM_RPC_8453#1");
           expect(text).toContain("denied");
@@ -74,7 +73,7 @@ describe("Node's fetch quotes a URL with credentials in its error", () => {
     });
     try {
       const messages = [
-        { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "test", version: "0" } } },
+        { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "0" } } },
         { jsonrpc: "2.0", method: "notifications/initialized" },
         { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "get_balance", arguments: { address: "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266", network: "base" } } },
       ];

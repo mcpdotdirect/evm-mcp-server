@@ -33,8 +33,14 @@ try {
     process.exit(1);
   });
 
+  // Pass the server's exit status on, so a refused startup fails for the caller too. A server
+  // stopped by a signal this wrapper forwarded counts as a clean stop.
+  let stopping = false;
+  server.on('exit', (code) => process.exit(code ?? (stopping ? 0 : 1)));
+
   // Handle clean shutdown
   const cleanup = () => {
+    stopping = true;
     if (!server.killed) {
       server.kill();
     }

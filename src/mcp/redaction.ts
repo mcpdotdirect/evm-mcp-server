@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { secretRedactor } from "../core/rpc.js";
 
 type Redact = (text: string) => string;

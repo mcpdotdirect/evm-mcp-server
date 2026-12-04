@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { networkInterfaces } from "node:os";
-import { httpRequest, openSession, startHttpServer, type RunningServer } from "./helpers.js";
+import { connectHttpClient, httpRequest, INITIALIZE, postMcp, rpcMessage, startHttpServer, type RunningServer } from "./helpers.js";
 
 function firstExternalIPv4(): string | undefined {
   for (const addrs of Object.values(networkInterfaces())) {
@@ -22,9 +22,8 @@ describe("HTTP server defaults", () => {
     await server.stop();
   });
 
-  test("binds 127.0.0.1 and prints no exposure warning", () => {
-    expect(server.logs()).toContain(`EVM MCP Server running at http://127.0.0.1:${server.port}`);
-    expect(server.logs()).not.toContain("WARNING: MCP_HOST");
+  test("binds 127.0.0.1", () => {
+    expect(server.logs()).toContain(`MCP endpoint: http://127.0.0.1:${server.port}/mcp`);
   });
 
   const lanAddress = firstExternalIPv4();
@@ -32,37 +31,52 @@ describe("HTTP server defaults", () => {
     await expect(httpRequest({ port: server.port, address: lanAddress, path: "/health" })).rejects.toThrow();
   });
 
-  test("/health reports a count but no session ids", async () => {
-    const sessionId = await openSession(server.port);
+  for (const era of ["modern", "legacy"] as const) {
+    test(`an SDK client on the ${era} protocol lists and calls tools`, async () => {
+      const client = await connectHttpClient(server.port, era);
+      try {
+        expect(client.getNegotiatedProtocolVersion()).toBe(era === "modern" ? "2026-07-28" : "2025-11-25");
+        const { tools } = await client.listTools();
+        expect(tools.length).toBe(19);
+        const result = await client.callTool({ name: "get_supported_networks", arguments: {} });
+        expect(result.isError).toBeFalsy();
+      } finally {
+        await client.close();
+      }
+    });
+  }
+
+  test("serving is stateless: no session id is issued, and session operations are refused", async () => {
+    const init = await postMcp(server.port, INITIALIZE);
+    expect(init.status).toBe(200);
+    expect(init.headers["mcp-session-id"]).toBeUndefined();
+    const list = await postMcp(server.port, { jsonrpc: "2.0", id: 2, method: "tools/list" });
+    expect(rpcMessage(list.body).result.tools.length).toBe(19);
+    for (const method of ["GET", "DELETE"]) {
+      expect((await httpRequest({ port: server.port, method, path: "/mcp" })).status, method).toBe(405);
+    }
+  });
+
+  test("a body over 1 MiB is refused before it is parsed", async () => {
+    const res = await postMcp(server.port, { jsonrpc: "2.0", id: 3, method: "tools/list", params: { pad: "x".repeat(1024 * 1024) } });
+    expect(res.status).toBe(413);
+  });
+
+  test("/health answers ok", async () => {
     const res = await httpRequest({ port: server.port, path: "/health" });
     expect(res.status).toBe(200);
-    const health = JSON.parse(res.body);
-    expect(health.activeSessions).toBeGreaterThanOrEqual(1);
-    expect(health).not.toHaveProperty("sessionIds");
-    expect(res.body).not.toContain(sessionId);
+    expect(JSON.parse(res.body)).toEqual({ status: "ok" });
   });
 
   test("Host and Origin checks cover every route, not only /mcp", async () => {
-    for (const path of ["/", "/health", "/mcp"]) {
+    for (const path of ["/", "/health", "/mcp", "/unknown"]) {
       const res = await httpRequest({ port: server.port, path, headers: { Host: "attacker-rebind.com" } });
       expect(res.status, path).toBe(403);
     }
   });
 
   test("a localhost Origin is accepted", async () => {
-    await expect(openSession(server.port, { Origin: "http://localhost:5173" })).resolves.toBeString();
-  });
-});
-
-describe("HTTP server with an explicit non-loopback MCP_HOST", () => {
-  test("logs a loud warning and still enforces the Host allowlist", async () => {
-    const server = await startHttpServer({ MCP_HOST: "0.0.0.0" });
-    try {
-      expect(server.logs()).toContain("WARNING: MCP_HOST=0.0.0.0 exposes this server beyond localhost.");
-      const rebound = await httpRequest({ port: server.port, path: "/health", headers: { Host: "attacker-rebind.com" } });
-      expect(rebound.status).toBe(403);
-    } finally {
-      await server.stop();
-    }
+    const res = await postMcp(server.port, INITIALIZE, { Origin: "http://localhost:5173" });
+    expect(res.status).toBe(200);
   });
 });

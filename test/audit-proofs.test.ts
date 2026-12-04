@@ -4,7 +4,7 @@
  * Nothing here touches a live network.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { ANVIL_KEY, callToolOverHttp, httpRequest, INITIALIZE, openSession, rpcMessage, startHttpServer, type RunningServer } from "./helpers.js";
+import { ANVIL_KEY, callToolOverHttp, httpRequest, INITIALIZE, postMcp, rpcMessage, startHttpServer, type RunningServer } from "./helpers.js";
 
 const V2_SIGNING_TOOLS = ["write_contract", "transfer_native", "transfer_erc20", "approve_token_spending", "sign_message", "sign_typed_data"];
 
@@ -21,20 +21,14 @@ describe("finding 1: unauthenticated open wallet over HTTP", () => {
   });
 
   test("no tool that signs or sends is registered", async () => {
-    const sessionId = await openSession(server.port);
-    const list = await httpRequest({
-      port: server.port, method: "POST", path: "/mcp",
-      headers: { "mcp-session-id": sessionId },
-      body: { jsonrpc: "2.0", id: 2, method: "tools/list" },
-    });
+    const list = await postMcp(server.port, { jsonrpc: "2.0", id: 2, method: "tools/list" });
     const names = (rpcMessage(list.body).result.tools as Array<{ name: string }>).map((tool) => tool.name);
     expect(names).toContain("get_balance");
     for (const name of V2_SIGNING_TOOLS) expect(names).not.toContain(name);
   });
 
   test("calling one by name gets no signature", async () => {
-    const sessionId = await openSession(server.port);
-    const msg = await callToolOverHttp(server.port, sessionId, "sign_message", { message: "I authorize draining this wallet" });
+    const msg = await callToolOverHttp(server.port, "sign_message", { message: "I authorize draining this wallet" });
     expect(JSON.stringify(msg)).not.toMatch(/0x[0-9a-f]{130}/);
     expect(msg.error ?? msg.result?.isError).toBeTruthy();
   });
@@ -51,14 +45,13 @@ describe("finding 4: DNS rebinding", () => {
     await server.stop();
   });
 
-  test("initialize with the audit's Origin and Host is refused and issues no session", async () => {
+  test("initialize with the audit's Origin and Host is refused", async () => {
     const res = await httpRequest({
       port: server.port, method: "POST", path: "/mcp",
       headers: { Origin: "https://evil.example", Host: "attacker-rebind.com" },
       body: INITIALIZE,
     });
     expect(res.status).toBe(403);
-    expect(res.headers["mcp-session-id"]).toBeUndefined();
     expect(rpcMessage(res.body).error.message).toContain("Host not allowed");
   });
 
@@ -69,7 +62,6 @@ describe("finding 4: DNS rebinding", () => {
       body: INITIALIZE,
     });
     expect(res.status).toBe(403);
-    expect(res.headers["mcp-session-id"]).toBeUndefined();
     expect(rpcMessage(res.body).error.message).toContain("Origin not allowed");
   });
 });

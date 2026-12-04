@@ -1,13 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { setTransportProvider } from "../src/core/services/clients.js";
 import { redactSecrets } from "../src/core/rpc.js";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import type { Client } from "@modelcontextprotocol/client";
+import { McpServer, ProtocolError, ProtocolErrorCode, ResourceTemplate } from "@modelcontextprotocol/server";
 import { HttpRequestError, RpcRequestError } from "viem";
 import { redactError, redactValue, withRedaction } from "../src/mcp/redaction.js";
-import { connectToolsClient, freePort, resultText } from "./helpers.js";
+import { connectClient, connectToolsClient, freePort, resultText } from "./helpers.js";
 
 describe("tool output never carries a configured RPC URL", () => {
   const saved = process.env.EVM_RPC_8453;
@@ -66,11 +64,7 @@ describe("withRedaction on a real server and client", () => {
     process.env.EVM_RPC_1 = URL_WITH_KEY;
     const server = new McpServer({ name: "test", version: "0.0.0" }, { capabilities: { completions: {} } });
     register(withRedaction(server));
-    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-    await server.connect(serverTransport);
-    const client = new Client({ name: "test-client", version: "0.0.0" });
-    await client.connect(clientTransport);
-    return client;
+    return connectClient(server);
   }
 
   test("redacts content, nested structuredContent, keys, URLs and errors inside a result", async () => {
@@ -93,18 +87,18 @@ describe("withRedaction on a real server and client", () => {
     expect(out).toContain('"count":3');
   });
 
-  test("keeps an McpError's code and redacts its message and data, errors inside the data included", async () => {
+  test("keeps an ProtocolError's code and redacts its message and data, errors inside the data included", async () => {
     const client = await connect((server) => {
       server.registerResource("c", "evm://c", {}, async () => {
-        throw new McpError(ErrorCode.InvalidParams, `bad ${URL_WITH_KEY}`, { underlying: new HttpRequestError({ url: URL_WITH_KEY, status: 500 }) });
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, `bad ${URL_WITH_KEY}`, { underlying: new HttpRequestError({ url: URL_WITH_KEY, status: 500 }) });
       });
       server.registerResource("f", "evm://f", {}, async () => {
-        throw Object.freeze(new McpError(ErrorCode.InvalidParams, `frozen ${URL_WITH_KEY}`));
+        throw Object.freeze(new ProtocolError(ProtocolErrorCode.InvalidParams, `frozen ${URL_WITH_KEY}`));
       });
     });
     for (const uri of ["evm://c", "evm://f"]) {
-      const error = (await client.readResource({ uri }).catch((e: unknown) => e)) as McpError;
-      expect(error.code, uri).toBe(ErrorCode.InvalidParams);
+      const error = (await client.readResource({ uri }).catch((e: unknown) => e)) as ProtocolError;
+      expect(error.code, uri).toBe(ProtocolErrorCode.InvalidParams);
       expect(JSON.stringify({ message: error.message, data: error.data }), uri).not.toContain(SECRET);
     }
   });
