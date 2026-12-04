@@ -126,6 +126,13 @@ describe("chain registry from viem plus a chains file", () => {
     }
   });
 
+  test("old export names of networks that renamed their token still resolve to them", () => {
+    expect(getChain("klaytn").name).toBe("Kaia");
+    expect(getChain("klaytnBaobab").id).toBe(1001);
+    expect(getChain("omni").name).toBe("Nomina");
+    expect(getChain("weaveVMAlphanet").id).toBe(9496);
+  });
+
   test("Goerli, Holesky and the testnets built on them are retired: not listed and not resolved", () => {
     for (const name of ["goerli", "holesky", "optimismGoerli", "baseGoerli", "arbitrumGoerli", "lineaGoerli", "lineaTestnet", "metisGoerli", "morphHolesky", "polygonMumbai"]) {
       expect(() => getChain(name), name).toThrow("Unsupported network");
