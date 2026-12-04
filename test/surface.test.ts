@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { registerEVMPrompts } from "../src/mcp/prompts.js";
-import { connectToolsClient } from "./helpers.js";
+import { connectClient, connectToolsClient } from "./helpers.js";
 
 test("no v2 tool that signs or sends is registered, whatever the environment", async () => {
   const saved = process.env.EVM_MCP_ENABLE_SIGNING;
@@ -24,10 +22,6 @@ test("no v2 tool that signs or sends is registered, whatever the environment", a
 test("three chat entry-point prompts remain", async () => {
   const server = new McpServer({ name: "test", version: "0.0.0" });
   registerEVMPrompts(server);
-  const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverTransport);
-  const client = new Client({ name: "test-client", version: "0.0.0" });
-  await client.connect(clientTransport);
-  const { prompts } = await client.listPrompts();
+  const { prompts } = await (await connectClient(server)).listPrompts();
   expect(prompts.map((prompt) => prompt.name).sort()).toEqual(["analyze_wallet", "diagnose_transaction", "explore_contract"]);
 });

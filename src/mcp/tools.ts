@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import { getSupportedNetworks } from "../core/chains.js";
 import { getEndpointLabels } from "../core/rpc.js";
@@ -36,7 +36,7 @@ export function registerEVMTools(mcpServer: McpServer) {
     "get_wallet_address",
     {
       description: "Get the address of the configured wallet. Use this to verify which wallet is active.",
-      inputSchema: {},
+      inputSchema: z.object({}),
       annotations: {
         title: "Get Wallet Address",
         readOnlyHint: true,
@@ -74,9 +74,9 @@ export function registerEVMTools(mcpServer: McpServer) {
     "get_chain_info",
     {
       description: "Get information about an EVM network: chain ID, current block number, and which RPC endpoints it uses (by label; URLs are never shown)",
-      inputSchema: {
+      inputSchema: z.object({
         network: z.string().optional().describe("Network name (e.g., 'ethereum', 'optimism', 'arbitrum', 'base') or chain ID. Defaults to Ethereum mainnet.")
-      },
+      }),
       annotations: {
         title: "Get Chain Info",
         readOnlyHint: true,
@@ -110,7 +110,7 @@ export function registerEVMTools(mcpServer: McpServer) {
     "get_supported_networks",
     {
       description: "Get a list of all supported EVM networks",
-      inputSchema: {},
+      inputSchema: z.object({}),
       annotations: {
         title: "Get Supported Networks",
         readOnlyHint: true,
@@ -138,9 +138,9 @@ export function registerEVMTools(mcpServer: McpServer) {
     "get_gas_price",
     {
       description: "Get current gas prices (base fee, standard, and fast) for a network",
-      inputSchema: {
+      inputSchema: z.object({
         network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
+      }),
       annotations: {
         title: "Get Gas Prices",
         readOnlyHint: true,
@@ -185,10 +185,10 @@ export function registerEVMTools(mcpServer: McpServer) {
     "resolve_ens_name",
     {
       description: "Resolve an ENS name to an Ethereum address",
-      inputSchema: {
+      inputSchema: z.object({
         ensName: z.string().describe("ENS name to resolve (e.g., 'vitalik.eth')"),
         network: z.string().optional().describe("Network name or chain ID. ENS resolution works best on Ethereum mainnet. Defaults to Ethereum mainnet.")
-      },
+      }),
       annotations: {
         title: "Resolve ENS Name",
         readOnlyHint: true,
@@ -232,10 +232,10 @@ export function registerEVMTools(mcpServer: McpServer) {
     "lookup_ens_address",
     {
       description: "Lookup the ENS name for an Ethereum address (reverse resolution)",
-      inputSchema: {
+      inputSchema: z.object({
         address: z.string().describe("Ethereum address to lookup"),
         network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
+      }),
       annotations: {
         title: "Lookup ENS Address",
         readOnlyHint: true,
@@ -277,10 +277,10 @@ export function registerEVMTools(mcpServer: McpServer) {
     "get_block",
     {
       description: "Get block details by block number or hash",
-      inputSchema: {
+      inputSchema: z.object({
         blockIdentifier: z.string().describe("Block number (as string) or block hash"),
         network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
+      }),
       annotations: {
         title: "Get Block",
         readOnlyHint: true,
@@ -313,9 +313,9 @@ export function registerEVMTools(mcpServer: McpServer) {
     "get_latest_block",
     {
       description: "Get the latest block from the network",
-      inputSchema: {
+      inputSchema: z.object({
         network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
+      }),
       annotations: {
         title: "Get Latest Block",
         readOnlyHint: true,
@@ -345,10 +345,10 @@ export function registerEVMTools(mcpServer: McpServer) {
     "get_balance",
     {
       description: "Get the native token balance (ETH, MATIC, etc.) for an address",
-      inputSchema: {
+      inputSchema: z.object({
         address: z.string().describe("The wallet address or ENS name"),
         network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
+      }),
       annotations: {
         title: "Get Native Token Balance",
         readOnlyHint: true,
@@ -383,11 +383,11 @@ export function registerEVMTools(mcpServer: McpServer) {
     "get_token_balance",
     {
       description: "Get the ERC20 token balance for an address",
-      inputSchema: {
+      inputSchema: z.object({
         address: z.string().describe("The wallet address or ENS name"),
         tokenAddress: z.string().describe("The ERC20 token contract address"),
         network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
+      }),
       annotations: {
         title: "Get ERC20 Token Balance",
         readOnlyHint: true,
@@ -428,12 +428,12 @@ export function registerEVMTools(mcpServer: McpServer) {
     "get_allowance",
     {
       description: "Check the allowance granted to a spender for a token. This tells you how much of a token an address can spend on your behalf.",
-      inputSchema: {
+      inputSchema: z.object({
         tokenAddress: z.string().describe("The ERC20 token contract address"),
         spenderAddress: z.string().describe("The address allowed to spend the token (usually a contract address)"),
         ownerAddress: z.string().optional().describe("The owner address. Defaults to the configured wallet's address, which is derived from EVM_PRIVATE_KEY or EVM_MNEMONIC; this only reads the address and works with signing disabled."),
         network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
+      }),
       annotations: {
         title: "Get Token Allowance",
         readOnlyHint: true,
@@ -495,10 +495,10 @@ export function registerEVMTools(mcpServer: McpServer) {
     "get_transaction",
     {
       description: "Get transaction details by transaction hash",
-      inputSchema: {
+      inputSchema: z.object({
         txHash: z.string().describe("Transaction hash (0x...)"),
         network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
+      }),
       annotations: {
         title: "Get Transaction",
         readOnlyHint: true,
@@ -524,10 +524,10 @@ export function registerEVMTools(mcpServer: McpServer) {
     "get_transaction_receipt",
     {
       description: "Get transaction receipt (confirmation status, gas used, logs). Use this to check if a transaction has been confirmed.",
-      inputSchema: {
+      inputSchema: z.object({
         txHash: z.string().describe("Transaction hash (0x...)"),
         network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
+      }),
       annotations: {
         title: "Get Transaction Receipt",
         readOnlyHint: true,
@@ -556,11 +556,11 @@ export function registerEVMTools(mcpServer: McpServer) {
     "wait_for_transaction",
     {
       description: "Wait for a transaction to be confirmed (mined). Polls the network until confirmation.",
-      inputSchema: {
+      inputSchema: z.object({
         txHash: z.string().describe("Transaction hash (0x...)"),
         confirmations: z.number().optional().describe("Number of block confirmations required. Defaults to 1."),
         network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
+      }),
       annotations: {
         title: "Wait For Transaction",
         readOnlyHint: true,
@@ -607,10 +607,10 @@ export function registerEVMTools(mcpServer: McpServer) {
     "get_contract_abi",
     {
       description: "Fetch a contract's full ABI from Etherscan/block explorers. Use this to understand verified contracts before interacting. Requires ETHERSCAN_API_KEY. Supports 30+ EVM networks. Works best with verified contracts on block explorers.",
-      inputSchema: {
+      inputSchema: z.object({
         contractAddress: z.string().describe("The contract address (0x...)"),
         network: z.string().optional().describe("Network name or chain ID. Defaults to ethereum. Supported: ethereum, polygon, arbitrum, optimism, base, avalanche, gnosis, fantom, bsc, celo, scroll, linea, zksync, manta, blast, and testnets (sepolia, mumbai, arbitrum-sepolia, optimism-sepolia, base-sepolia, avalanche-fuji)")
-      },
+      }),
       annotations: {
         title: "Get Contract ABI",
         readOnlyHint: true,
@@ -651,13 +651,13 @@ export function registerEVMTools(mcpServer: McpServer) {
     "read_contract",
     {
       description: "Call read-only functions on a smart contract. Automatically fetches ABI from block explorer if not provided (requires ETHERSCAN_API_KEY). Falls back to common functions if contract is not verified. Use this to query contract state and data.",
-      inputSchema: {
+      inputSchema: z.object({
         contractAddress: z.string().describe("The contract address"),
         functionName: z.string().describe("Function name (e.g., 'name', 'symbol', 'balanceOf', 'totalSupply', 'owner')"),
         args: z.array(z.string()).optional().describe("Function arguments as strings (e.g., ['0xAddress'] for balanceOf)"),
         abiJson: z.string().optional().describe("Full contract ABI as JSON string (optional - will auto-fetch verified contract ABI if not provided)"),
         network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
+      }),
       annotations: {
         title: "Read Smart Contract",
         readOnlyHint: true,
@@ -757,7 +757,7 @@ export function registerEVMTools(mcpServer: McpServer) {
     "multicall",
     {
       description: "Batch multiple contract read calls into a single RPC request. Significantly reduces latency and RPC usage when querying multiple functions. Uses the Multicall3 contract deployed on all major networks. Perfect for portfolio analysis, price aggregation, and querying multiple contract states efficiently.",
-      inputSchema: {
+      inputSchema: z.object({
         calls: z.array(z.object({
           contractAddress: z.string().describe("The contract address"),
           functionName: z.string().describe("Function name to call"),
@@ -766,7 +766,7 @@ export function registerEVMTools(mcpServer: McpServer) {
         })).describe("Array of contract calls to batch together"),
         allowFailure: z.boolean().optional().describe("If true, returns partial results even if some calls fail. Defaults to true."),
         network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
+      }),
       annotations: {
         title: "Multicall (Batch Read)",
         readOnlyHint: true,
@@ -892,11 +892,11 @@ export function registerEVMTools(mcpServer: McpServer) {
     "get_nft_info",
     {
       description: "Get information about an ERC721 NFT including metadata URI",
-      inputSchema: {
+      inputSchema: z.object({
         contractAddress: z.string().describe("The NFT contract address"),
         tokenId: z.string().describe("The NFT token ID"),
         network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
+      }),
       annotations: {
         title: "Get NFT Info",
         readOnlyHint: true,
@@ -932,12 +932,12 @@ export function registerEVMTools(mcpServer: McpServer) {
     "get_erc1155_balance",
     {
       description: "Get ERC1155 token balance for an address",
-      inputSchema: {
+      inputSchema: z.object({
         contractAddress: z.string().describe("The ERC1155 contract address"),
         tokenId: z.string().describe("The token ID"),
         address: z.string().describe("The owner address or ENS name"),
         network: z.string().optional().describe("Network name or chain ID. Defaults to Ethereum mainnet.")
-      },
+      }),
       annotations: {
         title: "Get ERC1155 Balance",
         readOnlyHint: true,

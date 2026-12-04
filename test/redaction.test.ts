@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { setTransportProvider } from "../src/core/services/clients.js";
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
+import { ProtocolError, ProtocolErrorCode, type McpServer } from "@modelcontextprotocol/server";
 import { withRedaction } from "../src/mcp/redaction.js";
 import { connectToolsClient, freePort, resultText } from "./helpers.js";
 
@@ -83,14 +82,14 @@ describe("withRedaction", () => {
     expect(JSON.stringify(await handlers.get("k")!())).not.toContain("KEYSSECRET012345678");
   });
 
-  test("keeps an McpError's code while redacting it", async () => {
+  test("keeps a ProtocolError's code while redacting it", async () => {
     process.env.EVM_RPC_1 = "https://rpc.example/v2/CODESECRET0123456789";
     const { server, handlers } = fakeServer();
-    server.registerResource!("c", "evm://c", {}, async () => { throw new McpError(ErrorCode.InvalidParams, "bad https://rpc.example/v2/CODESECRET0123456789", { url: "CODESECRET0123456789" }); });
+    server.registerResource!("c", "evm://c", {}, async () => { throw new ProtocolError(ProtocolErrorCode.InvalidParams, "bad https://rpc.example/v2/CODESECRET0123456789", { url: "CODESECRET0123456789" }); });
     const error = await (handlers.get("c")!() as Promise<unknown>).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(McpError);
-    expect((error as McpError).code).toBe(ErrorCode.InvalidParams);
-    expect(JSON.stringify({ message: (error as McpError).message, data: (error as McpError).data })).not.toContain("CODESECRET0123456789");
+    expect(error).toBeInstanceOf(ProtocolError);
+    expect((error as ProtocolError).code).toBe(ProtocolErrorCode.InvalidParams);
+    expect(JSON.stringify({ message: (error as ProtocolError).message, data: (error as ProtocolError).data })).not.toContain("CODESECRET0123456789");
   });
 
   test("redacts a thrown error from any registration method", async () => {

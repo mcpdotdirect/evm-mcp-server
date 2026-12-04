@@ -93,11 +93,10 @@ for (const runtime of RUNTIMES) {
   });
 
   describe(`[${runtime}] MCP_HOST and MCP_ALLOWED_HOSTS`, () => {
-    test.skipIf(!hasIPv6)("MCP_HOST=[::1] starts, binds IPv6 loopback and prints no warning", async () => {
+    test.skipIf(!hasIPv6)("MCP_HOST=[::1] starts and binds IPv6 loopback", async () => {
       const server = await startHttpServer({ MCP_HOST: "[::1]" }, runtime);
       try {
-        expect(server.logs()).toContain(`EVM MCP Server running at http://[::1]:${server.port}`);
-        expect(server.logs()).not.toContain("WARNING: MCP_HOST");
+        expect(server.logs()).toContain(`MCP endpoint: http://[::1]:${server.port}/mcp`);
         expect(await rawHttpStatus(server.port, `GET /health HTTP/1.1\nHost: [::1]:${server.port}\n`, "::1")).toBe(200);
       } finally {
         await server.stop();
@@ -107,40 +106,40 @@ for (const runtime of RUNTIMES) {
     test.skipIf(!hasIPv6)("the long form of ::1 counts as loopback", async () => {
       const server = await startHttpServer({ MCP_HOST: "0:0:0:0:0:0:0:1" }, runtime);
       try {
-        expect(server.logs()).toContain(`EVM MCP Server running at http://[::1]:${server.port}`);
-        expect(server.logs()).not.toContain("WARNING: MCP_HOST");
+        expect(server.logs()).toContain(`MCP endpoint: http://[::1]:${server.port}/mcp`);
       } finally {
         await server.stop();
       }
     });
 
-    test("MCP_HOST=0 is recognised as a wildcard: warns and adds nothing to the allowlist", async () => {
-      const server = await startHttpServer({ MCP_HOST: "0" }, runtime);
+    test("a loopback MCP_ALLOWED_HOSTS entry is accepted, and only that one", async () => {
+      const server = await startHttpServer({ MCP_ALLOWED_HOSTS: "127.0.0.2" }, runtime);
       try {
-        expect(server.logs()).toContain("WARNING: MCP_HOST=0.0.0.0 exposes this server beyond localhost.");
-        expect(server.logs()).toContain("Accepted Host/Origin hostnames: localhost, 127.0.0.1, ::1 (");
-        expect(await rawHttpStatus(server.port, `GET /health HTTP/1.1\nHost: 0.0.0.0:${server.port}\n`)).toBe(403);
-        expect(await rawHttpStatus(server.port, `GET /health HTTP/1.1\nHost: 0:${server.port}\n`)).toBe(403);
+        expect(await rawHttpStatus(server.port, `GET /health HTTP/1.1\nHost: 127.0.0.2:${server.port}\n`)).toBe(200);
+        expect(await rawHttpStatus(server.port, `GET /health HTTP/1.1\nHost: 127.0.0.3:${server.port}\n`)).toBe(403);
       } finally {
         await server.stop();
       }
     });
 
-    test("MCP_ALLOWED_HOSTS entries are canonicalised, so a long-form IPv6 entry matches", async () => {
-      const server = await startHttpServer({ MCP_ALLOWED_HOSTS: "2001:0DB8::2, Mcp.Internal, evm_mcp" }, runtime);
-      try {
-        expect(await rawHttpStatus(server.port, `GET /health HTTP/1.1\nHost: [2001:db8::2]:${server.port}\n`)).toBe(200);
-        expect(await rawHttpStatus(server.port, `GET /health HTTP/1.1\nHost: [2001:0db8:0::2]:${server.port}\n`)).toBe(200);
-        expect(await rawHttpStatus(server.port, `GET /health HTTP/1.1\nHost: mcp.internal\nOrigin: https://MCP.internal\n`)).toBe(200);
-        expect(await rawHttpStatus(server.port, `GET /health HTTP/1.1\nHost: evm_mcp:${server.port}\n`)).toBe(200);
-        expect(await rawHttpStatus(server.port, `GET /health HTTP/1.1\nHost: [2001:db8::3]:${server.port}\n`)).toBe(403);
-      } finally {
-        await server.stop();
+    test("refuses to start when MCP_HOST is a wildcard or not loopback", async () => {
+      for (const host of ["0", "0.0.0.0", "::", "192.168.1.10", "mcp.internal"]) {
+        const { code, logs } = await startHttpServerExpectingExit({ MCP_HOST: host }, runtime);
+        expect(code, host).toBe(1);
+        expect(logs, host).toContain("is not a loopback address");
+      }
+    });
+
+    test("refuses to start when an MCP_ALLOWED_HOSTS entry is not loopback", async () => {
+      for (const entry of ["mcp.internal", "2001:db8::2", "localhost, evil.example"]) {
+        const { code, logs } = await startHttpServerExpectingExit({ MCP_ALLOWED_HOSTS: entry }, runtime);
+        expect(code, entry).toBe(1);
+        expect(logs, entry).toContain("is not a loopback address");
       }
     });
 
     test("refuses to start when MCP_ALLOWED_HOSTS has a port or scheme", async () => {
-      for (const entry of ["mcp.internal:3001", "http://mcp.internal"]) {
+      for (const entry of ["localhost:3001", "http://localhost"]) {
         const { code, logs } = await startHttpServerExpectingExit({ MCP_ALLOWED_HOSTS: entry }, runtime);
         expect(code, entry).toBe(1);
         expect(logs).toContain("Invalid MCP_HOST or MCP_ALLOWED_HOSTS");

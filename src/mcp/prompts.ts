@@ -1,4 +1,4 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { withRedaction } from "./redaction.js";
 import { z } from "zod";
 
@@ -21,10 +21,10 @@ export function registerEVMPrompts(mcpServer: McpServer) {
     "diagnose_transaction",
     {
       description: "Analyze transaction status, failures, and provide debugging insights",
-      argsSchema: {
+      argsSchema: z.object({
         txHash: z.string().describe("Transaction hash to diagnose (0x...)"),
         network: z.string().optional().describe("Network name (default: ethereum)")
-      }
+      })
     },
     ({ txHash, network = "ethereum" }) => ({
       messages: [{
@@ -105,11 +105,11 @@ Provide structured diagnosis:
     "analyze_wallet",
     {
       description: "Get comprehensive overview of wallet assets, balances, and activity",
-      argsSchema: {
+      argsSchema: z.object({
         address: z.string().describe("Wallet address or ENS name to analyze"),
         network: z.string().optional().describe("Network name (default: ethereum)"),
         tokens: z.string().optional().describe("Comma-separated token addresses to check")
-      }
+      })
     },
     ({ address, network = "ethereum", tokens }) => {
       const tokenList = tokens ? tokens.split(',').map(t => t.trim()) : [];
@@ -188,11 +188,11 @@ Provide analysis with clear sections:
     "explore_contract",
     {
       description: "Analyze contract functions and state without requiring full ABI",
-      argsSchema: {
+      argsSchema: z.object({
         contractAddress: z.string().describe("Contract address to explore"),
         network: z.string().optional().describe("Network name (default: ethereum)"),
         fetchAbi: z.string().optional().describe("Set to 'true' to auto-fetch ABI (requires ETHERSCAN_API_KEY)")
-      }
+      })
     },
     ({ contractAddress, network = "ethereum", fetchAbi }) => ({
       messages: [{

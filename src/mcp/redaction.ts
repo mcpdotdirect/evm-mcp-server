@@ -1,4 +1,4 @@
-import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { McpServer } from "@modelcontextprotocol/server";
 import { redactSecrets, secretRedactor } from "../core/rpc.js";
 
 type Redact = (text: string) => string;
@@ -21,7 +21,7 @@ export function redactValue<T>(value: T): T {
 }
 
 /**
- * Redacts a thrown error in place, so its class and JSON-RPC code (an McpError's InvalidParams,
+ * Redacts a thrown error in place, so its class and JSON-RPC code (a ProtocolError's InvalidParams,
  * say) survive. The cause is dropped, since it can carry the unredacted original.
  */
 function redactError(error: unknown): unknown {
