@@ -2,7 +2,7 @@
   "name": "@mcpdotdirect/evm-mcp-server",
   "module": "src/index.ts",
   "type": "module",
-  "version": "2.0.4",
+  "version": "2.0.5",
   "description": "MCP server for reading EVM chains: balances, tokens, transactions, contracts and ENS across hundreds of EVM chains",
   "bin": {
     "evm-mcp-server": "./bin/cli.js",
@@ -39,8 +39,9 @@
     "version:minor": "npm version minor",
     "version:major": "npm version major",
     "release": "npm publish",
-    "changelog": "conventional-changelog -p angular -i CHANGELOG.md -r 0",
+    "changelog": "conventional-changelog -p angular -i CHANGELOG.md -r 1",
     "changelog:latest": "conventional-changelog -p angular -r 1 --stdout > RELEASE_NOTES.md",
+    "release:prepare": "bun run scripts/release-prepare.ts",
     "inspect": "npx @modelcontextprotocol/inspector node build/index.js"
   },
   "devDependencies": {

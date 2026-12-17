@@ -29,3 +29,8 @@ build/
 
 # Finder (MacOS) folder config
 .DS_Store
+
+# Env files
+.env
+.env.*
+!.env.example
