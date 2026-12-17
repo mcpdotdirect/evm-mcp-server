@@ -46,6 +46,7 @@ export function grouped(decimal: string): string {
 }
 
 const DECIMAL = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
+const MAX_UINT256_DIGITS = 78;
 
 /**
  * Parses a decimal string ("1.5") into the smallest unit. Numbers, exponents, signs and more
@@ -54,8 +55,11 @@ const DECIMAL = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
 export function parseAmount(value: string, decimals: number): bigint {
   const trimmed = value.trim();
   const [whole, fraction = ''] = trimmed.split('.');
-  // Trailing zeros round nothing away, so "1.50" fits a token with one decimal.
-  const digits = fraction.replace(/0+$/, '');
+  // Trailing zeros round nothing away, so "1.50" fits a token with one decimal. They are trimmed by
+  // index, not by a pattern, so a very long run of zeros costs one pass.
+  let end = fraction.length;
+  while (end > 0 && fraction.charCodeAt(end - 1) === 48) end--;
+  const digits = fraction.slice(0, end);
   if (!DECIMAL.test(trimmed) || digits.length > decimals) {
     throw new EvmError(
       'INVALID_INPUT',
@@ -63,8 +67,9 @@ export function parseAmount(value: string, decimals: number): bigint {
       'Pass the amount as a string of digits with an optional fraction, such as "1.5"'
     );
   }
-  const raw = parseUnits(digits ? `${whole}.${digits}` : whole, decimals);
-  if (raw > maxUint256) {
+  // A uint256 has 78 digits, so a longer whole part is refused before it is converted.
+  const raw = whole.length > MAX_UINT256_DIGITS ? undefined : parseUnits(digits ? `${whole}.${digits}` : whole, decimals);
+  if (raw === undefined || raw > maxUint256) {
     throw new EvmError('INVALID_INPUT', `Amount ${JSON.stringify(value.slice(0, 64))} is more than a transaction can carry`, 'Pass a smaller amount');
   }
   return raw;

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { BlockNotFoundError, ContractFunctionRevertedError, createPublicClient, custom, encodeErrorResult, erc20Abi, HttpRequestError, parseAbi, RpcRequestError } from "viem";
+import { BlockNotFoundError, ContractFunctionRevertedError, createPublicClient, custom, encodeErrorResult, erc20Abi, HttpRequestError, maxUint256, parseAbi, RpcRequestError } from "viem";
 import { base } from "viem/chains";
 import { decodedRevert, EvmError, toEvmError, toolErrorData } from "../src/core/errors.js";
 import { amount, MAX_ONCHAIN_TEXT, onchainText, paginate, parseAmount } from "../src/core/output.js";
@@ -25,6 +25,18 @@ describe("amounts", () => {
     for (const bad of ["1e18", "-1", ".5", "1.", "0x10", "1,5", "", "01", "1.0000001"]) {
       expect(() => parseAmount(bad, 6), bad).toThrow(EvmError);
     }
+  });
+
+  test("a very long input is refused quickly instead of being scanned or converted in full", () => {
+    const started = performance.now();
+    expect(() => parseAmount(`0.${"0".repeat(200_000)}1`, 6)).toThrow(EvmError);
+    expect(() => parseAmount(`1${"0".repeat(200_000)}`, 6)).toThrow(EvmError);
+    expect(() => parseAmount(`1.5${"0".repeat(200_000)}`, 6)).not.toThrow();
+    // Scanning these in full took over ten seconds each, so a generous bound still tells them apart.
+    expect(performance.now() - started).toBeLessThan(3000);
+    // The largest amount a transaction can carry still passes, and one more unit does not.
+    expect(parseAmount(maxUint256.toString(), 0)).toBe(maxUint256);
+    expect(() => parseAmount((maxUint256 + 1n).toString(), 0)).toThrow(EvmError);
   });
 });
 
