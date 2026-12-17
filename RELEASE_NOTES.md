@@ -1,32 +1,40 @@
-## [2.0.5](https://github.com/mcpdotdirect/evm-mcp-server/compare/v2.0.4...v2.0.5) (2026-12-04)
+## [3.0.0](https://github.com/mcpdotdirect/evm-mcp-server/compare/v2.0.5...v3.0.0) (2026-12-17)
 
-This release closes an open-wallet exposure and a DNS-rebinding exposure, makes transaction inputs stricter, adds MegaETH, and publishes to npm with build provenance. It changes two defaults, so read the upgrade note first.
+Version 3 is a rewrite for people who ask an assistant about the chain and don't want to read JSON. Eight tools replace the old set, each answers in a short plain summary, and the server no longer signs or sends anything: it prepares a transaction and you approve it in your own wallet. It removes tools and changes a few defaults, so read the upgrade note first.
 
 ### Upgrading
 
-* **Signing is now off by default.** The tools that sign or send a transaction (`transfer_native`, `transfer_erc20`, `approve_token_spending`, `write_contract`, `sign_message`, `sign_typed_data`) return an error until you start the server with `EVM_MCP_ENABLE_SIGNING=1`. Read-only tools keep working without it. (#45)
-* **HTTP mode now binds `127.0.0.1` by default.** A server that used to listen on every interface now accepts only local connections. Set `MCP_HOST` to another interface to expose it, and the server logs a warning when you do; use `MCP_ALLOWED_HOSTS` for any extra hostnames it should accept. (#45)
+* **The tools are new.** `chains`, `inspect`, `token`, `balances`, `read`, `source`, `explain_tx` and `prepare` replace every v2 tool. Tools take `chain` where v2 took `network`, and a chain name, alias or chain id all work. `docs/reference.md` has the full reference.
+* **Signing and sending are gone.** `transfer_native`, `transfer_erc20`, `approve_token_spending`, `write_contract`, `sign_message` and `sign_typed_data` are removed, and no setting brings them back. `EVM_MCP_ENABLE_SIGNING`, `EVM_PRIVATE_KEY` and `EVM_MNEMONIC` do nothing, so leave them unset. `prepare` builds an unsigned transfer, approval or contract call and shows what it does, and you sign it in your wallet.
+* **Results come in two parts.** The text a person reads is a short summary with one suggested next step. The details, including the chain id, the block, amounts as `{ raw, decimals, formatted }` and errors with a stable `code`, are in `structuredContent`. Code that parsed v2's JSON text needs to read `structuredContent` instead.
+* **HTTP mode is stateless and local only.** It serves Streamable HTTP at `http://127.0.0.1:3001/mcp` with a fresh server for each request, so there are no sessions. `MCP_HOST` and `MCP_ALLOWED_HOSTS` accept loopback addresses only, and the server refuses to start with anything else instead of logging a warning.
+* **Node.js 22 or later is required.** v2 ran on Node.js 20.
 
-### Security
+### What's new
 
-* The HTTP transport rejects any request whose `Host` or `Origin` header is not an allowed hostname, which stops a web page in a browser from driving the server through DNS rebinding. (#45)
-* Transfer amounts are parsed exactly. The server rejects a malformed amount, or one with more decimal places than the token has, instead of rounding it and sending a different amount than you asked for. (#53)
-* Contract addresses and required values are validated before any signing or transaction request is built, so an empty or malformed address can no longer reach a signed call. (#53)
-* `/health` no longer reports session ids. (#45)
+* `balances` shows native, token and NFT holdings for an address or ENS name in one answer, and `explain_tx` says in plain words what a transaction did or why it failed.
+* `prepare` covers native and token transfers, approvals and arbitrary contract calls. It shows every argument that gets signed, flags a token call hidden inside a wrapper, and refuses an unlimited approval unless you pass `confirmUnlimited: true`. It also gives an EIP-681 link and a card to check against what your wallet shows.
+* `inspect`, `token`, `read` and `source` look up an address, a token, a view call and the verified source of a contract. `read` takes a function name or a full signature and decodes outputs and errors by position.
+* Three prompts (`analyze_wallet`, `diagnose_transaction`, `explore_contract`) and the `evm://networks` resource remain.
+* `evm-cli` runs the same tools from a shell, and `@mcpdotdirect/evm-mcp-server/core` exports them as a library.
+* An opt-in local review page (`EVM_REVIEW_PAGE=1`) lets you sign a prepared transaction in a browser wallet.
+* The server speaks MCP 2026-07-28 and still answers 2025-11-25 clients, on MCP SDK v2.
 
 ### Networks
 
-* Added MegaETH mainnet and testnet, with Multicall3 support on both. (#41)
-* An unknown network name or chain id now returns an error instead of silently falling back to Ethereum mainnet, so a lookup can no longer answer for the wrong chain. (#45)
+* The chain list now comes from viem, so every chain viem knows works by name or id, including Plasma, X Layer and MegaETH. (#19)
+* A chain that isn't in the list returns a clear error instead of an answer for the wrong chain. Add your own with `EVM_CHAINS_FILE`, and point any chain at your own node with `EVM_RPC_<chainId>`. Extra endpoints are tried in order, and keys in endpoint URLs are removed from every answer.
+* `ETHERSCAN_API_KEY` lets `source` and `read` try Etherscan first. Without it they still find verified contracts on Sourcify and Blockscout.
 
 ### Fixes
 
-* `approve_token_spending` returns the approval transaction hash once the approval is broadcast, instead of reporting a failure after the transaction has already been sent. (#57)
+* A balance lookup that times out now says the node is unavailable and can be retried, instead of reporting that the address holds nothing. (#73)
+* The gas price is read from the node as its own figure and no longer reported as the base fee. (#77)
+* Each HTTP request gets its own server, so concurrent clients can no longer share state. (#76)
+* Amounts are parsed exactly, and a malformed amount or address is rejected before a transaction is built. (#53)
+* Calldata, outputs and revert reasons decode by position, so duplicate and unnamed arguments show correctly.
+* Secrets in RPC URLs and node error messages are removed before anything reaches the person.
 
 ### Publishing
 
-* Releases now publish to npm through trusted publishing from a pushed version tag, so each published version carries verifiable build provenance. (#46)
-
-### Documentation
-
-* Fixed the repository clone path in the README.
+* The release job typechecks and builds with the same Bun version CI tests with.
