@@ -24,7 +24,6 @@
 * redact what the ./core tool definitions return ([7faceb7](https://github.com/mcpdotdirect/evm-mcp-server/commit/7faceb7085de1639925b8169e6c89c028d89a761))
 * refuse an MCP_PORT that is not a port number ([069570c](https://github.com/mcpdotdirect/evm-mcp-server/commit/069570cb6db4b47f53ecaec3aa037c7b27b0b43a))
 * resolve a chain name only to its own network ([697fa9d](https://github.com/mcpdotdirect/evm-mcp-server/commit/697fa9d22e108e4861c8b148ce6f1513b9e55bc5))
-* resolve the read.ts imports left conflicted by the last merge ([a27507d](https://github.com/mcpdotdirect/evm-mcp-server/commit/a27507d64bb74ce7e968c390805a1139f93c4055))
 * show prepare's signed arguments exactly and flag token calls inside wrappers ([424f51c](https://github.com/mcpdotdirect/evm-mcp-server/commit/424f51cb050076a27f0bd5a75596670f4a8130ab))
 
 ### Features
