@@ -114,6 +114,7 @@ function renderReview(request: ReviewPageRequest, expiresAt: number): Page {
       const eth = window.ethereum;
       if (!eth) { say('No browser wallet was found. Open this page in a browser that has your wallet extension.', 'err'); return; }
       btn.disabled = true;
+      let sending = false;
       try {
         const accounts = await eth.request({ method: 'eth_requestAccounts' });
         const want = tx.from.toLowerCase();
@@ -143,14 +144,24 @@ function renderReview(request: ReviewPageRequest, expiresAt: number): Page {
         }
         const params = { from: tx.from, to: tx.to, value: '0x' + BigInt(tx.value).toString(16), chainId: toHexChainId(tx.chainId) };
         if (tx.data && tx.data !== '0x') params.data = tx.data;
+        sending = true;
         const hash = await eth.request({ method: 'eth_sendTransaction', params: [params] });
         say('Sent. Transaction hash: ' + hash + '. This page is now closed; you can close the tab.', 'ok');
         btn.remove();
         // Tell the server this page is finished, so it stops listening once no other page is open.
         try { await fetch('/done' + location.search, { method: 'POST' }); } catch (e) {}
       } catch (e) {
-        say('Not sent: ' + ((e && e.message) ? e.message : 'the wallet rejected or could not complete the request') + '. Nothing was signed.', 'err');
-        btn.disabled = false;
+        // Only a failure that cannot have sent anything may offer another try: one before the wallet was
+        // asked to send, or the wallet's own refusal (EIP-1193 code 4001). Any other error from the send
+        // itself could have come after the wallet broadcast, so the page does not say nothing was signed
+        // and does not let the same tab send again.
+        if (!sending || (e && e.code === 4001)) {
+          say('Not sent: ' + ((e && e.message) ? e.message : 'the wallet did not complete the request') + '. Nothing was signed.', 'err');
+          btn.disabled = false;
+        } else {
+          say('Your wallet reported a problem: ' + ((e && e.message) ? e.message : 'no details') + '. It may or may not have been sent. Check your wallet activity before doing anything else. If it was not sent, ask your assistant to prepare it again.', 'err');
+          btn.remove();
+        }
       }
     }
     btn.addEventListener('click', run);`;

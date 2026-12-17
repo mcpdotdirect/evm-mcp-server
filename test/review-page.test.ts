@@ -122,6 +122,49 @@ describe("review page server", () => {
     expect((await httpRequest({ port, method: "POST", path: "/claim?t=unknown" })).status).toBe(410);
   });
 
+  test("after the link is claimed, only a refusal in the wallet offers another try; any other error does not", async () => {
+    const { port, path } = await publish();
+    const { body } = await httpRequest({ port, path });
+    const script = [...body.matchAll(/<script nonce="[^"]+">([\s\S]*?)<\/script>/g)].map(m => m[1]).at(-1)!;
+    const attempt = async (error: { code?: number; message: string }, failAt = "eth_sendTransaction") => {
+      const calls: string[] = [];
+      const els: Record<string, { textContent: string; className: string; disabled: boolean; removed: boolean; remove(): void; addEventListener(e: string, f: () => unknown): void; run?: () => unknown }> = {};
+      const el = (id: string) => (els[id] ??= {
+        textContent: id === "tx" ? JSON.stringify({ chainId: 1, network: "Ethereum", from: FROM, to: TO, data: "0x", value: "1", expiresAt: Date.now() + 60_000 }) : "",
+        className: "", disabled: false, removed: false,
+        remove() { this.removed = true; },
+        addEventListener(_e: string, f: () => unknown) { this.run = f; },
+      });
+      const eth = {
+        request: async ({ method }: { method: string }) => {
+          calls.push(method);
+          if (method === failAt) throw Object.assign(new Error(error.message), { code: error.code });
+          if (method === "eth_requestAccounts") return [FROM];
+          if (method === "eth_chainId") return "0x1";
+          throw new Error(`unexpected ${method}`);
+        },
+      };
+      new Function("document", "window", "location", "fetch", "Date", "BigInt", script)(
+        { getElementById: el }, { ethereum: eth }, { search: "?t=x" }, async () => ({ status: 204 }), Date, BigInt,
+      );
+      await el("go").run!();
+      return { status: el("status").textContent, retry: !el("go").removed && !el("go").disabled, last: calls.at(-1) };
+    };
+    const rejected = await attempt({ code: 4001, message: "User rejected the request." });
+    expect(rejected.retry).toBe(true);
+    expect(rejected.status).toContain("Nothing was signed");
+    const unknown = await attempt({ code: -32603, message: "Internal JSON-RPC error." });
+    expect(unknown.retry).toBe(false);
+    expect(unknown.status).toContain("may or may not have been sent");
+    expect(unknown.status).not.toContain("Nothing was signed");
+    expect(unknown.last).toBe("eth_sendTransaction");
+    // A failure before the wallet is asked to send cannot have sent anything, so it may try again.
+    const early = await attempt({ code: -32002, message: "Request already pending." }, "eth_requestAccounts");
+    expect(early.retry).toBe(true);
+    expect(early.last).toBe("eth_requestAccounts");
+    expect(early.status).toContain("Nothing was signed");
+  });
+
   test("the page claims the link before it asks the wallet to send, and names the chain in the send", async () => {
     const { port, path } = await publish();
     const { body } = await httpRequest({ port, path });
