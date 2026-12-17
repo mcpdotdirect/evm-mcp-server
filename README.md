@@ -15,7 +15,7 @@ Without something like this, an assistant cannot safely help with crypto at all:
 
 You talk to your assistant in plain language. Three things to try:
 
-- **"What's in my wallet?"** Paste your address and it reads your balances, and flags tokens it does not recognise, since anyone can send junk tokens to any address.
+- **"What's in my wallet?"** Paste your address and name the tokens you want checked. It reads your coin balance and your balance of each token you name, and marks any token that is not on a known list, since anyone can send junk tokens to any address. It cannot search a wallet for tokens you have not named.
 - **"What can you tell me about this token?"** It reports what it can actually check (whether the code is published, whether the token is on a known list) and is honest that a name alone proves nothing.
 - **"Send 50 USDC to a friend."** It gets the payment ready and hands you a link to approve in your own wallet, with the network, the amount and the recipient to check first. Nothing moves until you approve.
 

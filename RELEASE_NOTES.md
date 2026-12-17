@@ -9,10 +9,11 @@ Version 3 is a rewrite for people who ask an assistant about the chain and don't
 * **Results come in two parts.** The text a person reads is a short summary with one suggested next step. The details, including the chain id, the block, amounts as `{ raw, decimals, formatted }` and errors with a stable `code`, are in `structuredContent`. Code that parsed v2's JSON text needs to read `structuredContent` instead.
 * **HTTP mode is stateless and local only.** It serves Streamable HTTP at `http://127.0.0.1:3001/mcp` with a fresh server for each request, so there are no sessions. `MCP_HOST` and `MCP_ALLOWED_HOSTS` accept loopback addresses only, and the server refuses to start with anything else instead of logging a warning.
 * **Node.js 22 or later is required.** v2 ran on Node.js 20.
+* **To stay on v2,** pin `@mcpdotdirect/evm-mcp-server@2.0.5`.
 
 ### What's new
 
-* `balances` shows native, token and NFT holdings for an address or ENS name in one answer, and `explain_tx` says in plain words what a transaction did or why it failed.
+* `balances` reads the native balance and the tokens you name for an address or ENS name in one answer (or the owner of a given NFT), and `explain_tx` says in plain words what a transaction did or why it failed.
 * `prepare` covers native and token transfers, approvals and arbitrary contract calls. It shows every argument that gets signed, flags a token call hidden inside a wrapper, and refuses an unlimited approval unless you pass `confirmUnlimited: true`. It also gives an EIP-681 link and a card to check against what your wallet shows.
 * `inspect`, `token`, `read` and `source` look up an address, a token, a view call and the verified source of a contract. `read` takes a function name or a full signature and decodes outputs and errors by position.
 * Three prompts (`analyze_wallet`, `diagnose_transaction`, `explore_contract`) and the `evm://networks` resource remain.
