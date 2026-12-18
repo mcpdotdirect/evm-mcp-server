@@ -18,6 +18,7 @@ export type EvmErrorCode =
   | "CONTRACT_REVERTED"
   | "RPC_UNAVAILABLE"
   | "RPC_ERROR"
+  | "DELIVERY_UNKNOWN"
   | "EXPLORER_UNAVAILABLE"
   | "INTERNAL";
 

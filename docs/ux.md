@@ -161,8 +161,8 @@ where today's output forces jargon on the person, with the exact current text.
 > in this transaction", or "send 50 USDC to a friend". What would you like to do?
 
 The one next step is an invitation, not an action. The assistant must not ask for a private key, a
-recovery phrase or a password, must say plainly that it holds no key and that the person approves
-every payment themselves, and must not promise a scam verdict it cannot give (see Journey C).
+recovery phrase or a password, must say plainly that by default it holds no key and that the person approves
+every payment themselves (when the server is set up to sign, in the form it shows), and must not promise a scam verdict it cannot give (see Journey C).
 Nothing here touches a tool.
 
 ### Journey B: what is in my wallet
@@ -541,7 +541,7 @@ should check what their wallet shows before they approve; the without-and-with f
 README opens with, kept; three example questions a person can paste ("what's in my wallet?", "what
 can you tell me about this token?", "send 50 USDC to a friend"), none of them promising a scam
 verdict; the one-click or one-line install for their client; and a short "what it will and won't do
-with your money" (holds no key and never sends, you approve with your own wallet or signer, never
+with your money" (by default holds no key and never sends, you approve with your own wallet or signer, never
 asks for your keys or recovery phrase, and anyone who does is a scam). The dense reference moves to
 `docs/reference.md`, with a short "For developers" line pointing there, to `evm-cli`, to `./core`
 and to the security notes.

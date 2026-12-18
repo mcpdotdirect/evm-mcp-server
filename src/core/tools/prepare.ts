@@ -16,7 +16,7 @@ import { pinBlock, readEach, type Pinned } from './pinned.js';
 import { coerce, jsonValue, MAX_OUTPUT_BYTES, MAX_OUTPUT_ITEMS, parseFunction, type Cut, type TextView } from './read.js';
 import { contractAddress, visibleText } from './source.js';
 
-const input = z.object({
+export const input = z.object({
   chain: z.string().describe("Chain id or name, such as 'base' or '8453'."),
   from: z.string().describe('The account that will sign and send: a 0x address or an ENS name. Nothing is signed here.'),
   kind: z.enum(['transfer', 'approve', 'call']).describe(
@@ -36,7 +36,7 @@ const input = z.object({
     'When true, and the operator has enabled the review page, also return a loopback link to a local page '
     + 'that shows the same verify card and lets the person sign in their own browser wallet. Off by default; the server never holds a key.'),
 });
-type Input = z.infer<typeof input>;
+export type Input = z.infer<typeof input>;
 
 /** An approval at or above 2^255 is the "unlimited" approval wallets set, and is gated behind a confirm. */
 const UNLIMITED = 2n ** 255n;
@@ -48,8 +48,24 @@ const UNLIMITED = 2n ** 255n;
  */
 const EFFECTIVELY_UNLIMITED = 2n ** 128n;
 
+/**
+ * What a transfer or an approval moves, as numbers and addresses rather than prose, for a caller that
+ * judges it against a policy. Only these two kinds have it; a call does not, so it cannot be judged.
+ */
+export interface PlanEffects {
+  kind: 'transfer' | 'approve';
+  /** The ERC-20 moved; absent for the chain's native currency. `listed` is the symbol on Uniswap's list, never the token's own claim. */
+  token?: { address: Address; decimals: number; listed?: string };
+  /** In base units: the value sent, or the allowance granted. */
+  amount: bigint;
+  recipient?: Address;
+  spender?: Address;
+  /** An allowance that is unlimited, effectively unlimited, or covers the whole supply. */
+  unlimited?: boolean;
+}
+
 /** What the transaction does, as the summary and the handoffs describe it. */
-interface Plan {
+export interface Plan {
   to: Address;
   data: Hex;
   value: bigint;
@@ -66,6 +82,8 @@ interface Plan {
   /** The ABI to decode a revert with. */
   abi: Abi;
   details: Record<string, unknown>;
+  /** The moved amounts, for a transfer or an approval. */
+  effects?: PlanEffects;
 }
 
 /** An address or ENS name as the person checks it: the name when there is one, always with a short address. */
@@ -310,6 +328,8 @@ interface Erc20 {
   symbol?: string;
   /** On Uniswap's token list for this chain. */
   known: boolean;
+  /** The symbol the list gives it, when it is listed. */
+  listed?: string;
   /** The short name for prose: the list symbol, the quoted onchain symbol, or "tokens". */
   short: string;
   /** The total supply, when the token answers it. */
@@ -333,9 +353,14 @@ async function erc20(pinned: Pinned, value: string): Promise<Erc20> {
     decimals,
     ...(safeSymbol ? { symbol: safeSymbol } : {}),
     known: Boolean(listed),
+    ...(listed ? { listed: listed.symbol } : {}),
     short: listed ? listed.symbol : safeSymbol ? `"${safeSymbol}"` : 'tokens',
     ...(typeof supply === 'bigint' ? { supply } : {}),
   };
+}
+
+function tokenRef(token: Erc20): NonNullable<PlanEffects['token']> {
+  return { address: token.address, decimals: token.decimals, ...(token.listed ? { listed: token.listed } : {}) };
 }
 
 /** An ERC-20 amount as the person reads it: the whole-unit amount and the token's short name, no base units. */
@@ -380,6 +405,7 @@ async function transferPlan(pinned: Pinned, request: Input, recipient: Party): P
       eip681: `ethereum:${recipient.address}@${chain.id}?value=${value}`,
       abi: [],
       details: { recipient: recipient.address, ...(recipient.ens ? { recipientEns: recipient.ens } : {}), amount: sent },
+      effects: { kind: 'transfer', amount: value, recipient: recipient.address },
     };
   }
   const token = await erc20(pinned, request.token);
@@ -397,6 +423,7 @@ async function transferPlan(pinned: Pinned, request: Input, recipient: Party): P
     eip681: `ethereum:${token.address}@${chain.id}/transfer?address=${recipient.address}&uint256=${raw}`,
     abi: erc20Abi,
     details: { token: token.address, tokenSymbol: token.symbol ?? null, onTokenList: token.known, recipient: recipient.address, ...(recipient.ens ? { recipientEns: recipient.ens } : {}), amount: sent },
+    effects: { kind: 'transfer', token: tokenRef(token), amount: raw, recipient: recipient.address },
   };
 }
 
@@ -441,6 +468,7 @@ async function approvePlan(pinned: Pinned, request: Input, owner: Address): Prom
     eip681: `ethereum:${token.address}@${chain.id}/approve?address=${spender}&uint256=${raw}`,
     abi: erc20Abi,
     details: { token: token.address, tokenSymbol: token.symbol ?? null, onTokenList: token.known, spender, spenderName: spenderKnown ? spenderDisp : null, amount: { ...amount(raw, token.decimals), unlimited, ...(effectivelyUnlimited ? { effectivelyUnlimited } : {}), ...(coversSupply ? { coversSupply } : {}), ...(coversBalance ? { coversBalance } : {}) } },
+    effects: { kind: 'approve', token: tokenRef(token), amount: raw, spender, unlimited: unlimited || effectivelyUnlimited || coversSupply },
   };
 }
 
@@ -519,7 +547,7 @@ async function callPlan(pinned: Pinned, request: Input): Promise<Plan> {
   };
 }
 
-type Check = { status: 'ok'; gasEstimate: string } | { status: 'reverts' | 'insufficient funds'; reason: string };
+export type Check = { status: 'ok'; gasEstimate: string } | { status: 'reverts' | 'insufficient funds'; reason: string };
 
 const insufficientFunds = (error: unknown): boolean => {
   const seen = new Set<unknown>();
@@ -536,7 +564,7 @@ const insufficientFunds = (error: unknown): boolean => {
  * revert and a sender short of native currency are answers; any other failure is an error, so a
  * flaky node never reads as a verdict on the transaction.
  */
-async function check(pinned: Pinned, from: Address, plan: Plan): Promise<Check> {
+export async function checkPlan(pinned: Pinned, from: Address, plan: Plan): Promise<Check> {
   try {
     const gas = await pinned.client.estimateGas({ account: from, to: plan.to, data: plan.data, value: plan.value, blockNumber: pinned.blockNumber });
     return { status: 'ok', gasEstimate: gas.toString() };
@@ -551,7 +579,7 @@ async function check(pinned: Pinned, from: Address, plan: Plan): Promise<Check> 
 }
 
 /** The current fee per gas, refusing an endpoint that reports zero, which no live chain charges. */
-async function feePerGas(pinned: Pinned): Promise<{ fields: Record<string, string>; max: bigint }> {
+export async function feePerGas(pinned: Pinned): Promise<{ fields: Record<string, string>; max: bigint }> {
   const fees = await pinned.client.estimateFeesPerGas().catch(error => { throw toEvmError(error); });
   const max = fees.maxFeePerGas ?? fees.gasPrice ?? 0n;
   if (max === 0n) {
@@ -590,6 +618,29 @@ function counterparty(plan: Plan): ReviewPageRequest['counterparty'] {
   return undefined;
 }
 
+/**
+ * Validates the request and builds its plan against one pinned block: the endpoint must serve the
+ * chain asked for, and every name resolves through its record for that chain. Used by prepare, and by
+ * submit so that both describe the same transaction the same way.
+ */
+export async function planFor(request: Input): Promise<{ pinned: Pinned; sender: Party; plan: Plan }> {
+  validate(request);
+  const pinned = await pinBlock(request.chain);
+  const { chain } = pinned;
+  // Everything built from this is stamped with this chain id, so the endpoint must be serving that chain.
+  const reported = await pinned.client.getChainId().catch(error => { throw toEvmError(error); });
+  if (reported !== chain.id) {
+    throw new EvmError('RPC_CONFIG_INVALID', `The endpoint for ${chain.name} serves chain ${reported}, not ${chain.id}`, `Set EVM_RPC_${chain.id} to an endpoint for ${chain.name}`);
+  }
+  // Funds move on this chain, so a name resolves through its record for this chain, not its Ethereum address.
+  const party = (value: string) => resolveParty(parseTarget(value), chain.id, pinned.blockNumber, { forChain: true });
+  const sender = await party(request.from);
+  const plan = request.kind === 'transfer' ? await transferPlan(pinned, request, await party(request.to!))
+    : request.kind === 'approve' ? await approvePlan(pinned, request, sender.address)
+      : await callPlan(pinned, request);
+  return { pinned, sender, plan };
+}
+
 export const prepareTool = defineTool({
   name: 'prepare',
   title: 'Prepare transaction',
@@ -603,21 +654,9 @@ export const prepareTool = defineTool({
   input,
   hints: READ_ONLY,
   async run(request): Promise<ToolResult> {
-    validate(request);
-    const pinned = await pinBlock(request.chain);
+    const { pinned, sender, plan } = await planFor(request);
     const { chain } = pinned;
-    // Everything below is stamped with this chain id, so the endpoint must be serving that chain.
-    const reported = await pinned.client.getChainId().catch(error => { throw toEvmError(error); });
-    if (reported !== chain.id) {
-      throw new EvmError('RPC_CONFIG_INVALID', `The endpoint for ${chain.name} serves chain ${reported}, not ${chain.id}`, `Set EVM_RPC_${chain.id} to an endpoint for ${chain.name}`);
-    }
-    // Funds move on this chain, so a name resolves through its record for this chain, not its Ethereum address.
-    const party = (value: string) => resolveParty(parseTarget(value), chain.id, pinned.blockNumber, { forChain: true });
-    const sender = await party(request.from);
-    const plan = request.kind === 'transfer' ? await transferPlan(pinned, request, await party(request.to!))
-      : request.kind === 'approve' ? await approvePlan(pinned, request, sender.address)
-        : await callPlan(pinned, request);
-    const [checked, fees] = await Promise.all([check(pinned, sender.address, plan), feePerGas(pinned)]);
+    const [checked, fees] = await Promise.all([checkPlan(pinned, sender.address, plan), feePerGas(pinned)]);
     const maxCost = checked.status === 'ok' ? amount(BigInt(checked.gasEstimate) * fees.max, chain.nativeCurrency.decimals) : undefined;
     const sym = chain.nativeCurrency.symbol;
     const senderShort = partyShort(sender);

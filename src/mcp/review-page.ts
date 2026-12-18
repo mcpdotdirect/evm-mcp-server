@@ -7,7 +7,7 @@ import { buildAllowedHostnames, DEFAULT_HOST, rawHeaderValues, validateRequestHe
 /**
  * The optional local review page: a loopback HTTP server that serves one page per prepared
  * transaction, where the person reviews the same verify card prepare returns and signs in their
- * own browser wallet through EIP-1193. The server holds no key and never sees a signature; the
+ * own browser wallet through EIP-1193. This page holds no key and the server never sees a signature; the
  * wallet submits the transaction to the chain itself.
  *
  * It is off unless the operator sets EVM_REVIEW_PAGE, and it starts no listener until the first
@@ -231,7 +231,7 @@ function page(body: string, script: string): Page {
 <body>
 <header>
   ${WORDMARK}
-  <div><div class="name">evm-mcp-server</div><div class="tag">Runs on your computer. It holds no key and sends nothing.</div></div>
+  <div><div class="name">evm-mcp-server</div><div class="tag">Runs on your computer. This page holds no key and sends nothing; your wallet does.</div></div>
 </header>
 <main>
 ${body}

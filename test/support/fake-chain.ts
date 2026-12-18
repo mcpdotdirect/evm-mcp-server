@@ -3,7 +3,7 @@
  * eth_call by decoding against their ABI. Multicall3's aggregate3 is answered per inner call, the
  * way the real contract does. Nothing here touches a network.
  */
-import { custom, decodeFunctionData, encodeFunctionResult, multicall3Abi, pad, HttpRequestError, RpcRequestError, type Abi, type Hex } from "viem";
+import { custom, decodeFunctionData, encodeFunctionResult, keccak256, multicall3Abi, pad, parseTransaction, recoverTransactionAddress, HttpRequestError, RpcRequestError, TimeoutError, type Abi, type Hex } from "viem";
 import { setTransportProvider } from "../../src/core/services/clients.js";
 
 export const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11";
@@ -43,6 +43,25 @@ export interface FakeChain {
   chainId?: number;
   /** eth_getTransactionByHash and eth_getTransactionReceipt answers by lower-case hash, as JSON-RPC objects; a missing hash is null. */
   transactions?: Record<string, { tx: Record<string, unknown>; receipt?: Record<string, unknown> }>;
+  /** The next nonce for every account, as eth_getTransactionCount reports it. */
+  nonce?: number;
+  /** Fees in wei. Read at request time, so a test may raise them between two rounds; without it the fees are a wei or so. */
+  fees?: { baseFee: bigint; priority: bigint; gasPrice: bigint };
+  /** What happens to a raw transaction sent with eth_sendRawTransaction. */
+  send?: FakeSend;
+}
+
+export interface FakeSend {
+  /** Collects each raw transaction as it arrives, in order. */
+  raw?: Hex[];
+  /**
+   * The node refuses the transaction with a JSON-RPC error, answers 503, never answers in time, or
+   * fails with the generic code in words that do not say the transaction was turned away
+   * ("upstream"), or says it already knows the transaction ("known").
+   */
+  reject?: "explicit" | "unavailable" | "timeout" | "upstream" | "known";
+  /** What the receipt of a sent transaction shows: mined (the default), not yet mined, or mined and reverted. */
+  receipt?: "mined" | "pending" | "reverted";
 }
 
 /** A revert as a node reports it: JSON-RPC error 3, which viem does not retry. */
@@ -56,6 +75,9 @@ const lowerKeys = <T>(map: Record<string, T> | undefined): Record<string, T> | u
 export function fakeChain(chain: FakeChain): string[] {
   chain = { ...chain, code: lowerKeys(chain.code), storage: lowerKeys(chain.storage), balances: lowerKeys(chain.balances), calls: lowerKeys(chain.calls), transactions: lowerKeys(chain.transactions) };
   const seen: string[] = [];
+  const sent = new Map<string, Record<string, unknown>>();
+  /** The next nonce of each sender that has sent a transaction, as a node's pending pool reports it. */
+  const pending = new Map<string, number>();
   const answer = (to: string, data: Hex): Hex => {
     const contract = chain.calls?.[to.toLowerCase()];
     if (!contract) throw revert();
@@ -85,13 +107,41 @@ export function fakeChain(chain: FakeChain): string[] {
       const args = params as unknown[];
       if (method === "eth_chainId") return `0x${(chain.chainId ?? chainId).toString(16)}`;
       if (method === "eth_getBlockByNumber" || method === "eth_getBlockByHash") {
-        return { ...BLOCK, ...(chain.blockNumber === undefined ? {} : { number: `0x${chain.blockNumber.toString(16)}` }) };
+        return {
+          ...BLOCK,
+          ...(chain.blockNumber === undefined ? {} : { number: `0x${chain.blockNumber.toString(16)}` }),
+          ...(chain.fees ? { baseFeePerGas: `0x${chain.fees.baseFee.toString(16)}` } : {}),
+        };
       }
       if (method === "eth_getCode") return chain.code?.[(args[0] as string).toLowerCase()] ?? "0x";
       if (method === "eth_getStorageAt") return chain.storage?.[`${(args[0] as string).toLowerCase()}:${args[1]}`] ?? pad("0x0");
       if (method === "eth_getBalance") return `0x${(chain.balances?.[(args[0] as string).toLowerCase()] ?? 0n).toString(16)}`;
-      if (method === "eth_maxPriorityFeePerGas") return "0x1";
-      if (method === "eth_gasPrice") return "0x3b9aca00";
+      if (method === "eth_maxPriorityFeePerGas") return `0x${(chain.fees?.priority ?? 1n).toString(16)}`;
+      if (method === "eth_gasPrice") return `0x${(chain.fees?.gasPrice ?? 0x3b9aca00n).toString(16)}`;
+      if (method === "eth_getTransactionCount") return `0x${Math.max(chain.nonce ?? 0, pending.get((args[0] as string).toLowerCase()) ?? 0).toString(16)}`;
+      if (method === "eth_sendRawTransaction") {
+        const raw = args[0] as Hex;
+        chain.send?.raw?.push(raw);
+        const url = "http://127.0.0.1";
+        if (chain.send?.reject === "explicit") throw new RpcRequestError({ body: {}, error: { code: -32000, message: "insufficient funds for gas * price + value" }, url });
+        if (chain.send?.reject === "unavailable") throw new HttpRequestError({ url, status: 503, details: "upstream unavailable" });
+        if (chain.send?.reject === "timeout") throw new TimeoutError({ body: {}, url });
+        if (chain.send?.reject === "upstream") throw new RpcRequestError({ body: {}, error: { code: -32000, message: "upstream request timeout" }, url });
+        if (chain.send?.reject === "known") throw new RpcRequestError({ body: {}, error: { code: -32000, message: "already known" }, url });
+        const hash = keccak256(raw);
+        const parsed = parseTransaction(raw);
+        const sender = await recoverTransactionAddress({ serializedTransaction: raw as never });
+        pending.set(sender.toLowerCase(), Math.max(pending.get(sender.toLowerCase()) ?? 0, (parsed.nonce ?? 0) + 1));
+        const status = chain.send?.receipt === "reverted" ? "0x0" : "0x1";
+        if (chain.send?.receipt !== "pending") {
+          sent.set(hash, {
+            blockHash: BLOCK.hash, blockNumber: "0x65", contractAddress: null, cumulativeGasUsed: "0x5208", effectiveGasPrice: "0x3b9aca00",
+            from: sender, gasUsed: "0x5208", logs: [], logsBloom: BLOCK.logsBloom,
+            status, to: parsed.to ?? null, transactionHash: hash, transactionIndex: "0x0", type: "0x2",
+          });
+        }
+        return hash;
+      }
       if (method === "eth_estimateGas") {
         if (chain.down === "internal") throw new RpcRequestError({ body: {}, error: { code: -32603, message: "upstream unavailable" }, url: "http://127.0.0.1" });
         if (chain.down) throw new HttpRequestError({ url: "http://127.0.0.1", status: 503, details: "upstream unavailable" });
@@ -104,7 +154,10 @@ export function fakeChain(chain: FakeChain): string[] {
         return data === "0x" ? "0x5208" : "0xc350";
       }
       if (method === "eth_getTransactionByHash") return chain.transactions?.[(args[0] as string).toLowerCase()]?.tx ?? null;
-      if (method === "eth_getTransactionReceipt") return chain.transactions?.[(args[0] as string).toLowerCase()]?.receipt ?? null;
+      if (method === "eth_getTransactionReceipt") {
+        const hash = (args[0] as string).toLowerCase();
+        return sent.get(hash) ?? chain.transactions?.[hash]?.receipt ?? null;
+      }
       if (method !== "eth_call") throw new Error(`unexpected ${method}`);
       if (chain.down === "internal") throw new RpcRequestError({ body: {}, error: { code: -32603, message: "upstream unavailable" }, url: "http://127.0.0.1" });
       if (chain.down) throw new HttpRequestError({ url: "http://127.0.0.1", status: 503, details: "upstream unavailable" });
