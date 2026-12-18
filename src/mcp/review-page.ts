@@ -79,20 +79,23 @@ function renderReview(request: ReviewPageRequest, expiresAt: number): Page {
   const warnings = request.warnings.map((w) => `<li>${htmlEscape(w)}</li>`).join("");
   const row = (label: string, value: string, kind = "") => `<div class="row"><span class="k">${htmlEscape(label)}</span><span class="v${kind}">${htmlEscape(value)}</span></div>`;
   const body = `
-    <h1>Review and sign</h1>
+    <h1>Review and approve</h1>
     ${warnings ? `<ul class="warn" aria-label="Warnings">${warnings}</ul>` : ""}
     <p class="effect">${htmlEscape(`${request.effect.charAt(0).toUpperCase()}${request.effect.slice(1)}, on ${request.network}.`)}</p>
     <div class="card">
       <div class="card-title">Your wallet should show</div>
       ${row("Network", request.network)}
-      ${row("What to check", request.card)}
-      ${row("From", request.from)}
-      ${request.counterparty ? row(request.counterparty.label, request.counterparty.address) : ""}
-      ${row("Transaction to", request.to)}
-      ${row("Value (wei)", request.value)}
-      ${row("Calldata", request.data, " code")}
+      ${row("What it does", request.card)}
+      ${row("From", request.from, " addr")}
+      ${request.counterparty ? row(request.counterparty.label, request.counterparty.address, " addr") : ""}
     </div>
-    <p class="muted"><span class="never">Nothing is signed</span> until you approve in your own wallet. Match this against what your wallet shows, and reject it if anything differs.</p>
+    <div class="card raw">
+      <div class="card-title">Exact transaction</div>
+      ${row("To", request.to, " addr")}
+      ${row("Value in wei", request.value)}
+      ${row("Data", request.data, " code")}
+    </div>
+    <p class="muted">Nothing is sent until you approve it in your wallet. Check that your wallet shows the same details, and reject it if anything differs.</p>
     <button id="go" type="button">Connect wallet and send</button>
     <p id="status" class="status" role="status"></p>
     <script type="application/json" id="tx">${jsonForScript({
@@ -179,7 +182,7 @@ function page(body: string, script: string): Page {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Review and sign</title>
+<title>Review and approve</title>
 <style nonce="${nonce}">
   /* The mcp.direct look: a dark terminal, monospace, pink for danger and blue for the one action. */
   :root {
@@ -187,42 +190,48 @@ function page(body: string, script: string): Page {
     --bg: #0b0b0b; --fg: #fff; --muted: #a3abba; --line: #4a4a4a; --code: #1a1a1d;
     --pink: #ff3c74; --blue: #62c4ff; --green: #39d98a;
     --mono: Menlo, Monaco, "Lucida Console", "Liberation Mono", "DejaVu Sans Mono", monospace;
+    /* One spacing unit for every gap, and one corner radius (square), so nothing is off by a few pixels. */
+    --u: .5rem;
   }
   * { box-sizing: border-box; }
   html { background: var(--bg); }
-  body { font: 14px/1.6 var(--mono); color: var(--fg); background: var(--bg); max-width: 720px; margin: 0 auto; padding: 2rem 1rem 3rem; }
-  header { display: flex; align-items: center; gap: .9rem; padding-bottom: 1rem; margin-bottom: 1.5rem; border-bottom: 1px solid var(--line); }
+  body { font: 14px/1.6 var(--mono); color: var(--fg); background: var(--bg); max-width: 720px; margin: 0 auto; padding: calc(var(--u) * 4) calc(var(--u) * 2) calc(var(--u) * 6); }
+  header { display: flex; align-items: center; gap: calc(var(--u) * 2); padding-bottom: calc(var(--u) * 2); margin-bottom: calc(var(--u) * 3); border-bottom: 1px solid var(--line); }
   header svg { height: 22px; width: auto; color: var(--fg); flex: none; }
   header .name { font-weight: 700; }
   header .tag { color: var(--muted); }
-  header .tag b { color: var(--fg); white-space: nowrap; }
-  h1 { font-size: 1.05rem; margin: 0 0 1rem; }
-  h1::before { content: "$ "; color: var(--blue); }
-  .warn { list-style: none; margin: 0 0 1.25rem; padding: .75rem 1rem; color: var(--pink); border: 1px solid var(--pink); border-left-width: 4px; }
-  .warn li + li { margin-top: .5rem; color: var(--fg); }
-  .effect { font-weight: 700; margin: 0 0 1.25rem; }
-  .card { position: relative; border: 1px solid var(--line); padding: 1rem 1rem .5rem; margin: 0 0 1.25rem; }
-  .card-title { position: absolute; top: -.75em; left: .75rem; padding: 0 .4rem; background: var(--bg); color: var(--muted); }
-  .row { display: flex; gap: 1rem; padding: .4rem 0; border-top: 1px dashed var(--line); }
+  h1 { font-size: 1.05rem; margin: 0 0 calc(var(--u) * 2); }
+  .warn { list-style: none; margin: 0 0 calc(var(--u) * 3); padding: calc(var(--u) * 1.5) calc(var(--u) * 2); color: var(--pink); border: 1px solid var(--pink); border-left-width: 4px; }
+  .warn li + li { margin-top: var(--u); }
+  .effect { font-weight: 700; margin: 0 0 calc(var(--u) * 3); }
+  .card { position: relative; border: 1px solid var(--line); padding: calc(var(--u) * 2) calc(var(--u) * 2) var(--u); margin: 0 0 calc(var(--u) * 3); }
+  .card-title { position: absolute; top: -.8em; left: calc(var(--u) * 1.5); padding: 0 var(--u); background: var(--bg); color: var(--muted); }
+  .card.raw { color: var(--muted); }
+  .card.raw .v { color: var(--muted); }
+  .row { display: flex; gap: calc(var(--u) * 2); padding: var(--u) 0; border-top: 1px dashed var(--line); }
   .card-title + .row { border-top: 0; }
-  .k { flex: 0 0 9.5rem; color: var(--muted); }
+  .k { flex: 0 0 8rem; color: var(--muted); }
   .v { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .v.code { background: var(--code); padding: .25rem .5rem; color: var(--muted); }
-  .muted { color: var(--muted); }
-  .never { color: var(--blue); }
-  button { font: inherit; font-weight: 700; padding: .6rem 1.2rem; border: 1px solid var(--blue); background: transparent; color: var(--blue); cursor: pointer; }
+  .v.code { background: var(--code); padding: 0 var(--u); }
+  .muted { color: var(--muted); margin: 0 0 calc(var(--u) * 3); }
+  button { font: inherit; font-weight: 700; padding: var(--u) calc(var(--u) * 2.5); border: 1px solid var(--blue); background: transparent; color: var(--blue); cursor: pointer; }
   button:hover:not(:disabled), button:focus-visible { background: var(--blue); color: var(--bg); outline: none; }
   button:disabled { border-color: var(--line); color: var(--muted); cursor: default; }
-  .status { overflow-wrap: anywhere; }
-  .status:not(:empty)::before { content: "> "; color: var(--muted); }
   .status.ok { color: var(--green); } .status.err { color: var(--pink); }
-  @media (max-width: 560px) { .row { flex-direction: column; gap: .1rem; } .k { flex: none; } }
+  .status { margin: calc(var(--u) * 2) 0 0; overflow-wrap: anywhere; }
+  @media (max-width: 560px) {
+    body { padding-left: calc(var(--u) * 1.5); padding-right: calc(var(--u) * 1.5); }
+    .card { padding-left: calc(var(--u) * 1.5); padding-right: calc(var(--u) * 1.5); }
+    .row { flex-direction: column; gap: 0; } .k { flex: none; }
+    /* Small enough that a full address fits on one line on most phones. */
+    .v.addr { font-size: 12.5px; }
+  }
 </style>
 </head>
 <body>
 <header>
   ${WORDMARK}
-  <div><div class="name">evm-mcp-server</div><div class="tag">prepares transactions &middot; <b>never signs</b></div></div>
+  <div><div class="name">evm-mcp-server</div><div class="tag">Runs on your computer. It holds no key and sends nothing.</div></div>
 </header>
 <main>
 ${body}

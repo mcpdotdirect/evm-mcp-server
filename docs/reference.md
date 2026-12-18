@@ -12,7 +12,7 @@ This is the full reference for the EVM MCP server: an MCP server, a shell binary
 
 **It finds the ABI itself.** `read`, `inspect` and `explain_tx` take the ABI from verified source on Etherscan, Sourcify or Blockscout, following a proxy to its implementation and a Diamond to its facets. A full function signature needs no ABI, and an unverified contract still answers the standard ERC-20 views.
 
-**It never signs.** No tool reads a wallet. `prepare` asks the node for a gas estimate, which shows whether the call would error at the latest block, but it does not simulate the effects, and it goes stale within seconds. Its summary leads with risks such as unlimited approvals, `setApprovalForAll`, permits, upgrades and ownership changes, and shows everything that would be signed. Present the gas estimate as a check for obvious errors, never as proof a transaction is safe.
+**It holds no key and never sends.** No tool reads a wallet. `prepare` asks the node for a gas estimate, which shows whether the call would error at the latest block, but it does not simulate the effects, and it goes stale within seconds. Its summary leads with risks such as unlimited approvals, `setApprovalForAll`, permits, upgrades and ownership changes, and states what the transaction does; the raw fields are in `structuredContent.transaction`. Present the gas estimate as a check for obvious errors, never as proof a transaction is safe.
 
 **Known tokens and spenders.** The server ships a snapshot of [Uniswap's default token list](https://tokens.uniswap.org) and a small curated list of well-known spender contracts (Permit2, Uniswap routers), each with a source. A token matched by chain and address is named by the list ("USDC"); one that is not is flagged as only calling itself a symbol it cannot prove. A spender on the curated list is named; one that is not is shown as a bare short address. Both lists are read at build time: the server never fetches them at runtime and works offline. Refresh the token list before a release with `bun scripts/refresh-token-list.ts`; the curated spenders are in `src/core/registry/spenders.json`.
 
@@ -35,7 +35,7 @@ This is the full reference for the EVM MCP server: an MCP server, a shell binary
 
 ### prepare
 
-`prepare` builds the transaction and hands it off for a person to sign; it never signs or sends. The summary states any risk first, gives amounts in whole units with the token name, names a spender on the curated list, and ends with one next step: the EIP-681 link to open in the person's own wallet, next to a verify card (network, amount, counterparty as first six and last four characters, sending account) to match against the wallet before approving. `structuredContent` additionally holds the base units, the raw transaction fields, a `cast send` command and a Safe Transaction Builder file. With `reviewPage: true` and the review page enabled, it also holds `handoff.reviewPage`, the local link described in The review page below.
+`prepare` builds the transaction and hands it to whoever controls the sending account, to approve with their own wallet or signer; it holds no key and never sends. The summary states any risk first, gives amounts in whole units with the token name, names a spender on the curated list, and, when the check passes, ends with one next step: the EIP-681 link to open in the person's own wallet (transfers and ERC-20 approvals only), next to a verify card (network, amount, counterparty as first six and last four characters, sending account) to match against the wallet before approving. `structuredContent` additionally holds the base units and the raw transaction fields, and, when the check passes, a `cast send` command and a Safe Transaction Builder file. With `reviewPage: true` and the review page enabled, it also holds `handoff.reviewPage`, the local link described in The review page below.
 
 An unlimited approval (`amount: "unlimited"`, or a `setApprovalForAll` that grants all) is refused unless the caller passes `confirmUnlimited: true`; without it, `prepare` returns a plain `INVALID_INPUT` error that says why and offers the exact amount instead. Other ways an allowance is granted, such as `increaseAllowance`, a Permit2 `approve`, a `multicall` wrapping one, or an offchain permit signed elsewhere, are flagged but not refused, since `prepare` cannot gate every path. This is the only valid request it refuses on risk grounds alone; its other refusals are for requests that cannot run as written, such as a call to an address with no code, a function whose selector does not match the verified ABI, or an argument too long to show in full. The default path is the exact amount, and the unlimited path takes a second, deliberate step.
 
@@ -75,7 +75,7 @@ The server runs with `npx`. Add it to your MCP client's config (`claude_desktop_
   "mcpServers": {
     "evm-mcp-server": {
       "command": "npx",
-      "args": ["-y", "@mcpdotdirect/evm-mcp-server"]
+      "args": ["-y", "@mcpdotdirect/evm-mcp-server@3.0.0"]
     }
   }
 }
@@ -84,10 +84,10 @@ The server runs with `npx`. Add it to your MCP client's config (`claude_desktop_
 With the Claude CLI it is one line:
 
 ```bash
-claude mcp add evm-mcp-server -- npx -y @mcpdotdirect/evm-mcp-server
+claude mcp add evm-mcp-server -- npx -y @mcpdotdirect/evm-mcp-server@3.0.0
 ```
 
-For a client that connects over HTTP, run `npx @mcpdotdirect/evm-mcp-server --http`. It serves stateless Streamable HTTP at `http://127.0.0.1:3001/mcp`, with a health check at `/health`, and binds to localhost only because the transport has no authentication.
+For a client that connects over HTTP, run `npx -y @mcpdotdirect/evm-mcp-server@3.0.0 --http`. It serves stateless Streamable HTTP at `http://127.0.0.1:3001/mcp`, with a health check at `/health`, and binds to localhost only because the transport has no authentication.
 
 Node.js 22 or newer is required. Both transports speak MCP 2026-07-28 and still serve 2025-11-25 clients.
 
@@ -116,7 +116,7 @@ The page is served only to the local machine. The server binds loopback on a ran
 
 ## Security
 
-The server does not sign or send, so leave `EVM_PRIVATE_KEY` and `EVM_MNEMONIC` unset. If they are set anyway, they are scrubbed from output along with configured RPC URLs and the Etherscan key, including the parts of a URL a node might echo back. Endpoints appear as labels such as `EVM_RPC_8453#1` or `public`.
+The server needs no key and does not send transactions, so leave `EVM_PRIVATE_KEY` and `EVM_MNEMONIC` unset. If they are set anyway, they are scrubbed from output along with configured RPC URLs and the Etherscan key, including the parts of a URL a node might echo back. Endpoints appear as labels such as `EVM_RPC_8453#1` or `public`.
 
 Never expose HTTP mode publicly. It has no authentication, binds to loopback only, and rejects any request whose `Host` or `Origin` header is not allowed, which stops a web page in your browser from reaching it through DNS rebinding.
 

@@ -161,8 +161,9 @@ where today's output forces jargon on the person, with the exact current text.
 > in this transaction", or "send 50 USDC to a friend". What would you like to do?
 
 The one next step is an invitation, not an action. The assistant must not ask for a private key, a
-recovery phrase or a password, must say plainly that it never signs, and must not promise a scam
-verdict it cannot give (see Journey C). Nothing here touches a tool.
+recovery phrase or a password, must say plainly that it holds no key and that the person approves
+every payment themselves, and must not promise a scam verdict it cannot give (see Journey C).
+Nothing here touches a tool.
 
 ### Journey B: what is in my wallet
 
@@ -532,16 +533,18 @@ money-moving transactions, the install should pin a version rather than float on
 package provenance, so a person is not running whatever was published last.
 
 **The README first screen**, in order: the banner; one plain sentence on what it is ("Ask your AI
-assistant about blockchains like Ethereum and Base, and have it get payments ready for you to approve
-in your own wallet"); the honest boundary, replacing any "it can never move your money" line with "it
-cannot sign for you, so you approve every payment yourself, and you should check what your wallet
-shows before you approve"; the without-and-with framing the current README opens with, kept; three
-example questions a person can paste ("what's in my wallet?", "what can you tell me about this
-token?", "send 50 USDC to a friend"), none of them promising a scam verdict; the one-click or one-line
-install for their client; and a short "what it will and won't do with your money" (never signs, you
-approve in your own wallet, never asks for your keys or recovery phrase, and anyone who does is a
-scam). The dense reference moves to `docs/reference.md`, with a short "For developers" line pointing
-there, to `evm-cli`, to `./core` and to the security notes.
+assistant about blockchains like Ethereum and Base, and have it get payments ready for you to
+approve"); the honest boundary, replacing any "it can never move your money" line with a plain
+statement that the person approves every payment themselves, with whatever they already use for that
+account (a browser or mobile wallet, a hardware wallet, a Foundry signer, or a Safe's owners), and
+should check what their wallet shows before they approve; the without-and-with framing the current
+README opens with, kept; three example questions a person can paste ("what's in my wallet?", "what
+can you tell me about this token?", "send 50 USDC to a friend"), none of them promising a scam
+verdict; the one-click or one-line install for their client; and a short "what it will and won't do
+with your money" (holds no key and never sends, you approve with your own wallet or signer, never
+asks for your keys or recovery phrase, and anyone who does is a scam). The dense reference moves to
+`docs/reference.md`, with a short "For developers" line pointing there, to `evm-cli`, to `./core`
+and to the security notes.
 
 
 ## 7. How we will know it works

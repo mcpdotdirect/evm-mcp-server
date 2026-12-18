@@ -60,7 +60,9 @@ describe("review page server", () => {
     expect(policy).toMatch(/script-src 'nonce-[A-Za-z0-9+/=]+'/);
     expect(policy).not.toContain("unsafe-inline");
     expect(res.body).not.toMatch(/<script[^>]+src=|<link|https?:\/\/(?!127\.0\.0\.1)/);
-    expect(res.body).toContain("Review and sign");
+    expect(res.body).toContain("<h1>Review and approve</h1>");
+    expect(res.body).toContain("Your wallet should show");
+    expect(res.body).toMatch(/<div class="card raw">[\s\S]*Exact transaction[\s\S]*0xa9059cbb0000/);
     expect(res.body).toContain("Warning: check the recipient.");
     expect(res.body).toContain("0xa9059cbb0000");
     expect(res.body).toContain(FROM);
@@ -103,7 +105,7 @@ describe("review page server", () => {
     const { port, path } = await publish();
     // A second live page keeps the listener up, so the used link can be fetched again.
     await server!.publish(sample);
-    expect((await httpRequest({ port, path })).body).toContain("Review and sign");
+    expect((await httpRequest({ port, path })).body).toContain("<h1>Review and approve</h1>");
     const done = await httpRequest({ port, method: "POST", path: path.replace("/review", "/done") });
     expect(done.status).toBe(204);
     const after = await httpRequest({ port, path });
@@ -180,7 +182,7 @@ describe("review page server", () => {
     await expect(httpRequest({ port, path })).rejects.toThrow();
     const again = new URL((await server!.publish(sample)).url);
     const res = await httpRequest({ port: Number(again.port), path: again.pathname + again.search });
-    expect(res.body).toContain("Review and sign");
+    expect(res.body).toContain("<h1>Review and approve</h1>");
   });
 
   test("stopping also drops a keep-alive connection, so a reused socket cannot reach the server", async () => {
@@ -208,7 +210,7 @@ describe("review page server", () => {
     const second = new URL((await server!.publish(sample)).url);
     await httpRequest({ port: first.port, method: "POST", path: first.path.replace("/review", "/done") });
     const res = await httpRequest({ port: first.port, path: second.pathname + second.search });
-    expect(res.body).toContain("Review and sign");
+    expect(res.body).toContain("<h1>Review and approve</h1>");
   });
 
   test("a page expires", async () => {
