@@ -54,7 +54,7 @@ These examples pin a version (`@3.0.0` after the package name) so that a new rel
 
 ## What it will and won't do with your money
 
-- Unless you turn on signing, it **never sends a transaction.** It builds a payment and hands it to you; you approve it with your own wallet or signer. With signing on, it sends only after you approve a form that shows the payment (unless you turn confirmation off), and only within limits you set.
+- Unless you turn on signing, it **never sends a transaction.** It builds a payment and hands it to you; you approve it with your own wallet or signer. With signing on, it sends only after you approve a form that shows the payment (unless you turn confirmation off), and only within limits you set (unless you set the policy to `off`).
 - It **never asks for your private key, your recovery phrase or your password** in a conversation. Nothing it does needs them there. Anyone who asks you for them, in any context, is trying to steal from you.
 - **You check before you approve.** Every prepared payment comes with the network, the amount and who it pays, in plain words, for you to match against what your wallet shows. If anything differs, reject it.
 - An approval that would let an app spend an **unlimited** amount of a token is refused unless you ask for it deliberately, because that is a common way wallets are drained. It offers the exact amount instead.
@@ -72,11 +72,11 @@ If the check says it would fail, none of these is given: fix the cause and ask a
 
 ## Letting the server sign (optional)
 
-If you run the server yourself over stdio, you can let it send simple payments from an account whose key you give it in its own settings, never in a chat. Set `EVM_SIGNER=env` and either `EVM_PRIVATE_KEY` or `EVM_MNEMONIC` in the server's `env`, plus the limits it must stay within (`EVM_SIGNING_CAPS`, for example `ETH:0.05/0.2`). The server then has a ninth tool, `submit`, that sends a transfer of the coin or a token, or a token approval.
+If you run the server yourself over stdio, you can let it send simple payments from an account whose key you give it in its own settings, never in a chat. Set `EVM_SIGNER=env` and either `EVM_PRIVATE_KEY` or `EVM_MNEMONIC` in the server's `env`, plus the limits it must stay within (`EVM_SIGNING_CAPS`, for example `ETH:0.01/0.05,USDC:100/500`: at most 100 USDC per send and 500 in any 24 hours). Every asset a payment moves needs a cap, and so does the chain's coin, since the gas fee counts against it. The server then has a ninth tool, `submit`, that sends a transfer of the coin or a token, or a token approval.
 
-Each send is checked against your limits first, and then, unless you turned confirmation off, the server asks you to approve it in a form that shows the network, the amount, the full recipient address and the most the gas fee can come to (chains such as Base and Optimism also charge a separate data fee, which the form says is not included). The form carries a short code you type to approve it; declining or closing it stops the payment, and nothing is signed until you approve. A client that cannot show such a form gets a refusal instead of a payment. `submit` does not send other contract calls: use `prepare` for those and approve them in your own wallet.
+Each send is checked against your limits first, and then, unless you turned confirmation off, the server asks you to approve it in a form that shows the network, the amount, the full recipient address and the most the gas fee can come to (chains such as Base and Optimism also charge a separate data fee, which the form says is not included). The form carries a short code you type to approve it; declining or closing it stops the payment, and nothing is signed until you approve. A client that cannot show such a form gets a refusal instead of a payment. The form is only as safe as the app that shows it: an app that answers it by itself, or `EVM_SIGNING_CONFIRM=never`, means nobody looks before the payment goes out. `submit` does not send other contract calls: use `prepare` for those and approve them in your own wallet.
 
-This mode is meant for a key funded with no more than its limits. HTTP mode never signs. The details, including the policy presets and what happens when the network does not answer, are in [docs/reference.md](docs/reference.md#submit).
+This mode is meant for a key funded with no more than its limits. If hidden instructions steer your assistant, the limits are what bound the loss: under the default `standard` policy it can send up to your caps in every 24 hours, to any address. A list of allowed recipients in the policy file also limits where the money can go. HTTP mode never signs. The details, including the policy presets and what happens when the network does not answer, are in [docs/reference.md](docs/reference.md#submit).
 
 ## Approving in your browser (optional)
 
@@ -128,7 +128,7 @@ The full reference lives in **[docs/reference.md](docs/reference.md)**: [the too
 - Pin the package version (see Get started), so a new or tampered release does not run until you choose to update.
 - HTTP mode has no authentication. It binds to localhost only and refuses to start on any other address; do not expose it through a proxy or tunnel.
 - It sends no telemetry. Its network requests go to the RPC endpoints and the contract explorers (Etherscan, Sourcify, Blockscout) it reads from, and an ENS lookup can also reach the offchain gateway a name points to. The addresses and names you ask about go to those providers.
-- Unless you set `EVM_SIGNER` over stdio, the server holds no keys and does not send transactions. If you do, keep the key to what its limits allow, and keep the policy and ledger files out of reach of any agent that can write files.
+- Unless you set `EVM_SIGNER` over stdio, the server holds no keys and does not send transactions. If you do, keep the key to what its limits allow, and keep the policy and ledger files, and your MCP client config, out of reach of any agent that can write files: an agent running as your user can change them, and with them your limits.
 
 Report security issues privately to info@mcp.direct rather than in a public issue. The full security model is in [docs/reference.md](docs/reference.md#security).
 

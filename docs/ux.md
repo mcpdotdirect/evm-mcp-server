@@ -599,6 +599,7 @@ a counterparty; it never relaxes a warning or changes what is signed.
 **5. A read-only mode: opt-in.** `prepare` can be turned off by an opt-in read-only mode for a person
 who only wants to look things up or fears a bad prepare. Server-side bounds (a maximum send, a
 recipient allowlist) are a possible later addition for a cautious operator, not part of this change.
+The optional signing mode has both, in its signing policy (see the reference).
 
 **6. Supported wallets and clients: a published matrix.** The tested matrix from section 7 is
 published, everything else is marked unsupported, and it is re-run on each release. The README

@@ -152,6 +152,8 @@ The page is served only to the local machine. The server binds loopback on a ran
 
 Unless you set `EVM_SIGNER`, the server needs no key and holds none, so leave `EVM_PRIVATE_KEY` and `EVM_MNEMONIC` unset. A key or mnemonic is used only when `EVM_SIGNER=env` asks for it, and it never goes through a tool call. Keys and mnemonics are scrubbed from output along with configured RPC URLs and the Etherscan key, including the parts of a URL a node might echo back. Endpoints appear as labels such as `EVM_RPC_8453#1` or `public`.
 
+With `EVM_SIGNER` set, plan for an assistant that hidden instructions have steered. The policy bounds what it can send: its caps per transaction and per 24 hours, and the recipient and spender lists when you set them (`strict` refuses a send with no recipient list and an approval with no spender list). The confirmation form adds a person only when the client shows it to one. The policy file, the ledger and the MCP client config are protected only by file permissions, so an agent that can write files as your user can loosen the policy, turn confirmation off, or delete the ledger and reset the 24-hour window. Run such an agent in a sandbox or under another account.
+
 Never expose HTTP mode publicly. It has no authentication, binds to loopback only, and rejects any request whose `Host` or `Origin` header is not allowed, which stops a web page in your browser from reaching it through DNS rebinding.
 
 Report security issues privately to info@mcp.direct rather than in a public issue.
