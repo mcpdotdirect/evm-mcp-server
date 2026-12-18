@@ -76,10 +76,17 @@ export function parseSignerUrl(raw: string | undefined): string {
 
 /** EVM_SIGNER_ADDRESS: the account the remote service is expected to sign for. It is always explicit, never taken from the service. */
 export function parseSignerAddress(raw: string | undefined): Address {
-  const value = raw?.trim();
-  if (!value) {
+  const address = optionalSignerAddress(raw);
+  if (address === undefined) {
     throw invalid("EVM_SIGNER=remote needs EVM_SIGNER_ADDRESS", "Set EVM_SIGNER_ADDRESS to the account the remote signer signs for, as a 0x address");
   }
+  return address;
+}
+
+/** EVM_SIGNER_ADDRESS when it is set, checksummed; undefined when it is not. */
+export function optionalSignerAddress(raw: string | undefined): Address | undefined {
+  const value = raw?.trim();
+  if (!value) return undefined;
   if (!isAddress(value)) {
     throw invalid("EVM_SIGNER_ADDRESS is not a valid address", "Set it to a 0x address; check its capitals if it is mixed-case, since they are a checksum");
   }
