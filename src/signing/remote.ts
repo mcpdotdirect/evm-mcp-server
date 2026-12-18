@@ -21,7 +21,7 @@ import type { Signer } from "./signer.js";
 /** The two remote signing services this server speaks to. */
 export type RemoteProtocol = "web3signer" | "clef";
 
-export const REMOTE_PROTOCOLS: readonly RemoteProtocol[] = ["web3signer", "clef"];
+const REMOTE_PROTOCOLS: readonly RemoteProtocol[] = ["web3signer", "clef"];
 
 const PROTOCOL_NAMES: Record<RemoteProtocol, string> = { web3signer: "Web3Signer", clef: "Clef" };
 
