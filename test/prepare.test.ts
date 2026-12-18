@@ -40,6 +40,13 @@ type Data = Record<string, unknown> & {
 };
 
 describe("prepare", () => {
+  test("a chain from before EIP-1559 is priced by gasPrice", async () => {
+    fakeChain({ balances: { [FROM]: 10n ** 18n }, legacy: true });
+    const result = await prepareTool.run({ chain: "base", from: FROM, kind: "transfer", to: TO, amount: "0.25" });
+    expect(result.data).toMatchObject({ check: { status: "ok" } });
+    expect(result.summary).toContain("The network fee is about");
+  });
+
   test("a native transfer, with every handoff", async () => {
     fakeChain({ balances: { [FROM]: 10n ** 18n } });
     const result = await prepareTool.run({ chain: "base", from: FROM, kind: "transfer", to: TO, amount: "0.25" });

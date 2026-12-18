@@ -47,6 +47,8 @@ export interface FakeChain {
   nonce?: number;
   /** Fees in wei. Read at request time, so a test may raise them between two rounds; without it the fees are a wei or so. */
   fees?: { baseFee: bigint; priority: bigint; gasPrice: bigint };
+  /** A chain from before EIP-1559: its blocks carry no base fee, so only a gasPrice applies. */
+  legacy?: boolean;
   /** What happens to a raw transaction sent with eth_sendRawTransaction. */
   send?: FakeSend;
 }
@@ -117,11 +119,13 @@ export function fakeChain(chain: FakeChain): string[] {
       const args = params as unknown[];
       if (method === "eth_chainId") return `0x${(chain.chainId ?? chainId).toString(16)}`;
       if (method === "eth_getBlockByNumber" || method === "eth_getBlockByHash") {
-        return {
+        const block: Record<string, unknown> = {
           ...BLOCK,
           ...(chain.blockNumber === undefined ? {} : { number: `0x${chain.blockNumber.toString(16)}` }),
           ...(chain.fees ? { baseFeePerGas: `0x${chain.fees.baseFee.toString(16)}` } : {}),
         };
+        if (chain.legacy) delete block.baseFeePerGas;
+        return block;
       }
       if (method === "eth_getCode") return chain.code?.[(args[0] as string).toLowerCase()] ?? "0x";
       if (method === "eth_getStorageAt") return chain.storage?.[`${(args[0] as string).toLowerCase()}:${args[1]}`] ?? pad("0x0");

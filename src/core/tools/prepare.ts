@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  Eip1559FeesNotSupportedError,
   decodeFunctionData, encodeFunctionData, erc20Abi, maxUint256, toFunctionSelector, zeroAddress,
   type Abi, type AbiFunction, type AbiParameter, type Address, type Hex,
 } from 'viem';
@@ -580,7 +581,10 @@ export async function checkPlan(pinned: Pinned, from: Address, plan: Plan): Prom
 
 /** The current fee per gas, refusing an endpoint that reports zero, which no live chain charges. */
 export async function feePerGas(pinned: Pinned): Promise<{ fields: Record<string, string>; max: bigint }> {
-  const fees = await pinned.client.estimateFeesPerGas().catch(error => { throw toEvmError(error); });
+  // A chain from before EIP-1559 has no base fee, and only a gasPrice applies there.
+  const fees = await pinned.client.estimateFeesPerGas()
+    .catch(error => error instanceof Eip1559FeesNotSupportedError ? pinned.client.estimateFeesPerGas({ chain: undefined, type: 'legacy' }) : Promise.reject(error))
+    .catch(error => { throw toEvmError(error); });
   const max = fees.maxFeePerGas ?? fees.gasPrice ?? 0n;
   if (max === 0n) {
     throw new EvmError('RPC_ERROR', `The endpoint for ${pinned.chain.name} reports a gas price of 0`, 'Set EVM_RPC_<chainId> to a live endpoint for this chain; a zero price means a local or misconfigured node');
