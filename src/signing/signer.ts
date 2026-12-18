@@ -1,8 +1,10 @@
 import { createHash } from "node:crypto";
 import type { Address, Hex, TransactionSerializable } from "viem";
 import { english, mnemonicToAccount, privateKeyToAccount, type LocalAccount } from "viem/accounts";
-import { EvmError } from "../core/errors.js";
 import { normalizeMnemonic } from "../core/rpc.js";
+import { invalid } from "./invalid.js";
+import type { Policy } from "./policy.js";
+import { ledgerPath, loadPolicy } from "./policy-config.js";
 
 /**
  * Something that can sign a transaction for one account. The account is fixed when the server
@@ -20,10 +22,13 @@ export interface Signer {
 
 export type SignerBackend = "env";
 
-/** What EVM_SIGNER and the rest of the environment add up to. `notices` go to stderr at startup. */
+/**
+ * What EVM_SIGNER and the rest of the environment add up to. `notices` go to stderr at startup.
+ * A signing config carries the policy every send is checked against and where the spend ledger lives.
+ */
 export type SignerConfig =
   | { mode: "prepare-only"; notices: string[] }
-  | { mode: "signing"; signer: Signer; notices: string[] };
+  | { mode: "signing"; signer: Signer; policy: Policy; ledgerPath: string; notices: string[] };
 
 /**
  * Backends the design names for later releases, so a request for one is "not yet" rather than "no
@@ -31,10 +36,6 @@ export type SignerConfig =
  * secret pasted into the wrong variable.
  */
 const PLANNED = ["keystore", "remote", "ledger", "safe", "session"];
-
-function invalid(detail: string, next: string): EvmError {
-  return new EvmError("SIGNER_CONFIG_INVALID", detail, next);
-}
 
 const BIP39_WORD_COUNTS = [12, 15, 18, 21, 24];
 
@@ -116,9 +117,10 @@ function envSigner(env: NodeJS.ProcessEnv): Signer {
  * Reads EVM_SIGNER. Unset means the server only prepares transactions, as in 3.0. A key in the
  * environment without EVM_SIGNER=env does not sign: one notice says how to turn signing on.
  * No error ever quotes an EVM_SIGNER value that is not an exact backend name.
- * Throws a SIGNER_CONFIG_INVALID error, with the next step, when the setting cannot be used.
+ * Throws a SIGNER_CONFIG_INVALID error, with the next step, when the signer or its policy cannot be used.
+ * The policy is read only when a signer is configured, so a bad policy file never stops a server that does not sign.
  */
-export function loadSignerConfig(env: NodeJS.ProcessEnv = process.env): SignerConfig {
+export function loadSignerConfig(env: NodeJS.ProcessEnv = process.env, readFile?: (path: string) => string): SignerConfig {
   const name = env.EVM_SIGNER?.trim();
   if (!name) {
     const set = ["EVM_PRIVATE_KEY", "EVM_MNEMONIC"].filter((variable) => env[variable]?.trim());
@@ -128,7 +130,11 @@ export function loadSignerConfig(env: NodeJS.ProcessEnv = process.env): SignerCo
         : [`${set.join(" and ")} ${set.length === 1 ? "is" : "are"} set but EVM_SIGNER is not, so this server only prepares transactions and cannot sign. To let it sign, set EVM_SIGNER=env.`];
     return { mode: "prepare-only", notices };
   }
-  if (name === "env") return { mode: "signing", signer: envSigner(env), notices: [] };
+  if (name === "env") {
+    const signer = envSigner(env);
+    const policy = loadPolicy(env, readFile);
+    return { mode: "signing", signer, policy, ledgerPath: ledgerPath(env), notices: policy.notice ? [policy.notice] : [] };
+  }
   if (PLANNED.includes(name)) {
     throw invalid(`EVM_SIGNER=${name} is not available in this release`, "Remove EVM_SIGNER to keep preparing transactions only, or set EVM_SIGNER=env to sign with a key from the environment");
   }

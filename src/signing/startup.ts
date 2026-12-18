@@ -16,6 +16,10 @@ export function configureSigning(
   }
   const config = loadSignerConfig(env);
   for (const notice of config.notices) log(notice);
-  if (config.mode === "signing") log(`Signer: ${config.signer.backend}, account ${config.signer.address()}`);
+  if (config.mode === "signing") {
+    log(`Signer: ${config.signer.backend}, account ${config.signer.address()}`);
+    log(`Signing policy: ${config.policy.mode}${config.policy.mode !== "off" && config.policy.confirm === "never" ? ", confirmation off" : ""}`);
+    log(`Spend ledger: ${config.ledgerPath}`);
+  }
   return config;
 }
