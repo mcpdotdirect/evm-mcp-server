@@ -163,7 +163,7 @@ where today's output forces jargon on the person, with the exact current text.
 The one next step is an invitation, not an action. The assistant must not ask for a private key, a
 recovery phrase or a password, must say plainly that by default it holds no key and that the person approves
 every payment themselves (when the server is set up to sign, in the form it shows), and must not promise a scam verdict it cannot give (see Journey C).
-Nothing here touches a tool.
+Nothing here touches a tool. This is the script for the default setup; when the server is set up to sign, the assistant says instead that it can send a payment within the limits set, after the person approves it in the form the server shows.
 
 ### Journey B: what is in my wallet
 
@@ -268,6 +268,8 @@ and the contract address in `structuredContent`.
 > any of that is different, reject it. To approve, open this in your wallet: [the ethereum: link]. If
 > that doesn't open your wallet, just send 50 USDC on Base to 0xd8dA66...6045 from your wallet's own
 > send screen.
+
+This is the default setup. When the server is set up to sign, the assistant calls `submit` instead, and the person approves the payment in the form the server shows.
 
 Proposed `summary` the assistant reads (addresses shortened here for the doc; the full recipient is
 in the link and the sending account is named):
