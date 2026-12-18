@@ -4,6 +4,7 @@
  *   evm-cli tools [--json]
  *   evm-cli <tool> --help
  *   evm-cli <tool> [--<parameter> <value>]... [--json]
+ *   evm-cli wallet <create|import|list|address>
  *
  * The summary goes to stdout, or the whole result as JSON with --json. Errors go to stderr. The
  * exit code is 0 for an answer, 1 when the tool returns an error, and 2 when the command line
@@ -15,6 +16,7 @@ import { toolErrorData } from '../core/errors.js';
 import { callTool, findTool, tools, type AnyTool } from '../core/index.js';
 import { redactError } from '../core/redact.js';
 import { redactSecrets, validateRpcOverrides } from '../core/rpc.js';
+import { walletCommand } from './wallet.js';
 
 export interface Io {
   out(text: string): void;
@@ -43,6 +45,7 @@ const USAGE = `Usage:
   evm-cli <tool> --help                           Show a tool's parameters
   evm-cli <tool> [--<parameter> <value>]... [--json]
                                                   Run a tool
+  evm-cli wallet --help                           Create, import and list keystores
 
 A parameter is passed as --name value, or --name=value for a value that starts with --. An array
 parameter takes its flag once per item, or once with a JSON array of every item: for read's args,
@@ -160,6 +163,7 @@ async function run(argv: readonly string[], io: Io): Promise<number> {
     io.out(USAGE);
     return 0;
   }
+  if (command === 'wallet') return walletCommand(rest, io);
   if (command === 'tools') {
     if (rest.some(arg => arg !== '--json')) {
       io.err(`evm-cli tools takes only --json\n`);

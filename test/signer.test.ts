@@ -53,6 +53,7 @@ describe("signer configuration", () => {
     expect(withKey.notices).toHaveLength(1);
     expect(withKey.notices[0]).toContain("EVM_PRIVATE_KEY is set");
     expect(withKey.notices[0]).toContain("EVM_SIGNER=env");
+    expect(withKey.notices[0]).toContain("evm-cli wallet import --from-env");
     expect(withKey.notices[0]).not.toContain(KEY.slice(2, 12));
 
     const withMnemonic = loadSignerConfig({ EVM_MNEMONIC: MNEMONIC });
