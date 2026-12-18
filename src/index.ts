@@ -1,5 +1,5 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import startServer from "./server/server.js";
+import startServer from "./mcp/server.js";
 
 // Start the server
 async function main() {
