@@ -33,7 +33,7 @@ export interface WalletDeps {
   scrypt?: { n: number; r: number; p: number };
 }
 
-export const WALLET_USAGE = `Usage:
+const WALLET_USAGE = `Usage:
   evm-cli wallet create [--dir <folder>]          Make a new key in a keystore and store its password
   evm-cli wallet import [--dir <folder>]          Type a private key and move it into a keystore
   evm-cli wallet import --from-env [--dir <folder>]
@@ -52,9 +52,6 @@ a private key or a password.
 const MIN_PASSWORD_LENGTH = 8;
 
 class UsageError extends Error {}
-
-/** A refusal with the next step, printed as `Error: <detail>. <next>`. */
-const refuse = (detail: string, next: string) => invalid(detail, next);
 
 interface Flags {
   dir?: string;
@@ -104,10 +101,10 @@ const CONFIG_NOTE =
 async function newPassword(deps: WalletDeps): Promise<string> {
   const password = await deps.secret("New keystore password: ");
   if (password.length < MIN_PASSWORD_LENGTH) {
-    throw refuse(`The password must be at least ${MIN_PASSWORD_LENGTH} characters`, "Run the command again with a longer password");
+    throw invalid(`The password must be at least ${MIN_PASSWORD_LENGTH} characters`, "Run the command again with a longer password");
   }
   if ((await deps.secret("Repeat the password: ")) !== password) {
-    throw refuse("The passwords do not match", "Run the command again and type the same password twice");
+    throw invalid("The passwords do not match", "Run the command again and type the same password twice");
   }
   return password;
 }
@@ -116,13 +113,13 @@ async function newPassword(deps: WalletDeps): Promise<string> {
 function typedKey(text: string): Hex {
   const trimmed = text.trim();
   if (!/^(0x)?[0-9a-f]{64}$/i.test(trimmed)) {
-    throw refuse("That is not a 32-byte hex private key", "Type the key as 64 hex characters, with or without 0x");
+    throw invalid("That is not a 32-byte hex private key", "Type the key as 64 hex characters, with or without 0x");
   }
   const key: Hex = `0x${trimmed.replace(/^0x/i, "").toLowerCase()}`;
   try {
     privateKeyToAddress(key);
   } catch {
-    throw refuse("That is not a valid secp256k1 private key", "Type a key a wallet generated, not zero or a made-up value");
+    throw invalid("That is not a valid secp256k1 private key", "Type a key a wallet generated, not zero or a made-up value");
   }
   return key;
 }
@@ -135,18 +132,18 @@ interface Target {
 }
 
 const alreadyExists = (path: string) =>
-  refuse(`A keystore for this account already exists at ${path}`, "Use that keystore, or remove it first if you mean to replace it");
+  invalid(`A keystore for this account already exists at ${path}`, "Use that keystore, or remove it first if you mean to replace it");
 /** Refuses before any password is asked for when the keychain already holds one for `address`. */
 function keychainFree(keychain: Keychain, address: Address): void {
   if (keychain.get(address) !== null) throw keychainTaken(address);
 }
 const keychainTaken = (address: Address) =>
-  refuse(
+  invalid(
     `The OS keychain already holds a password for ${address}, and it may open another keystore for that account`,
     "Use that keystore with evm-cli wallet import --keystore <file>, or remove the keychain entry first",
   );
 const notWritable = (folder: string) =>
-  refuse(`The keystore cannot be written to ${folder}`, "Check that it is a folder you can write to, or pass --dir");
+  invalid(`The keystore cannot be written to ${folder}`, "Check that it is a folder you can write to, or pass --dir");
 
 /**
  * Where `key` will be written, checked before any password is asked for: an existing keystore for
@@ -195,7 +192,7 @@ function writeKeystore({ key, address, folder, path }: Target, password: string,
     keychain.set(address, password);
   } catch (error) {
     const reason = error instanceof EvmError ? error.detail : "The password could not be stored in the OS keychain";
-    throw refuse(`${reason}; the keystore was written to ${path}`, `Store its password later with evm-cli wallet import --keystore ${path}`);
+    throw invalid(`${reason}; the keystore was written to ${path}`, `Store its password later with evm-cli wallet import --keystore ${path}`);
   }
   io.err(`Keystore for ${address} written to ${path}\nIts password is stored in the OS keychain.\n${CONFIG_NOTE}`);
   return path;
@@ -216,10 +213,10 @@ async function create(args: readonly string[], io: WalletIo, deps: WalletDeps): 
 function readKeystoreFile(raw: string): { path: string; text: string; address: Address | undefined } {
   const path = resolve(raw);
   const file = readSmallFile(path, MAX_KEYSTORE_BYTES);
-  if (file === "missing") throw refuse(`No file exists at ${path}`, "Check the path to the keystore file");
-  if (file === "not-a-file") throw refuse(`${path} is not a regular file`, "Name the keystore file itself");
-  if (file === "too-large") throw refuse(`${path} is too large to be a keystore`, "Name the keystore file itself");
-  if (file === "unreadable") throw refuse(`${path} cannot be read`, "Check that you can read the file");
+  if (file === "missing") throw invalid(`No file exists at ${path}`, "Check the path to the keystore file");
+  if (file === "not-a-file") throw invalid(`${path} is not a regular file`, "Name the keystore file itself");
+  if (file === "too-large") throw invalid(`${path} is too large to be a keystore`, "Name the keystore file itself");
+  if (file === "unreadable") throw invalid(`${path} cannot be read`, "Check that you can read the file");
   const text = file.bytes.toString("utf8");
   return { path, text, address: parseKeystore(text).address };
 }
@@ -272,7 +269,7 @@ function list(args: readonly string[], io: WalletIo, deps: WalletDeps): number {
     names = readdirSync(folder).filter((name) => name.endsWith(".json")).sort();
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-      throw refuse(`${folder} cannot be read as a folder of keystores`, "Pass --dir with a folder you can read");
+      throw invalid(`${folder} cannot be read as a folder of keystores`, "Pass --dir with a folder you can read");
     }
     names = [];
   }
@@ -314,7 +311,7 @@ function address(args: readonly string[], io: WalletIo): number {
   if (flags.keystore === undefined) throw new UsageError("evm-cli wallet address needs --keystore <file>");
   const { address: recorded } = readKeystoreFile(flags.keystore);
   if (recorded === undefined) {
-    throw refuse("The keystore file has no address field", "Its address is only known once it is opened: evm-cli wallet import --keystore <file> prints it");
+    throw invalid("The keystore file has no address field", "Its address is only known once it is opened: evm-cli wallet import --keystore <file> prints it");
   }
   io.out(`${recorded}\n`);
   return 0;
@@ -371,7 +368,7 @@ function processDeps(): WalletDeps {
 export function hiddenPrompt(question: string): Promise<string> {
   const input = process.stdin;
   if (!input.isTTY || !process.stderr.isTTY) {
-    return Promise.reject(refuse("evm-cli wallet needs an interactive terminal to ask for a key or password", "Run it yourself in a terminal; it never reads secrets from a pipe or a flag"));
+    return Promise.reject(invalid("evm-cli wallet needs an interactive terminal to ask for a key or password", "Run it yourself in a terminal; it never reads secrets from a pipe or a flag"));
   }
   return new Promise((resolvePrompt, rejectPrompt) => {
     process.stderr.write(question);
@@ -391,7 +388,7 @@ export function hiddenPrompt(question: string): Promise<string> {
       const text = decoder.write(data).replace(/\u001b(\[[0-9;?]*[ -\/]*[@-~]|O.|.)?/g, "");
       for (const char of text) {
         if (char === "\r" || char === "\n") return finish();
-        if (char === "\u0003" || char === "\u0004") return finish(refuse("Cancelled", "Nothing was written"));
+        if (char === "\u0003" || char === "\u0004") return finish(invalid("Cancelled", "Nothing was written"));
         if (char === "\u007f" || char === "\b") chars.pop();
         else if (char >= " ") chars.push(char);
       }
