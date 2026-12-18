@@ -31,7 +31,7 @@ This is the full reference for the EVM MCP server: an MCP server, a shell binary
 | `explain_tx` | Says what a transaction did: the outcome, token transfers and approvals, the fee, and why it reverted or that it is pending. |
 | `prepare` | Builds an unsigned transfer, approval or contract call, with its risks first in plain words, for a person to sign. |
 
-`inspect`, `balances` and `prepare` accept ENS names where they take an address; other tools need a 0x address. The server also ships three prompts (`analyze_wallet`, `diagnose_transaction`, `explore_contract`) and the `evm://networks` resource, which lists every supported network as JSON.
+ENS names work where a tool takes an account: `from`, a transfer's `to` and `owner` in `prepare` and `balances`, and `inspect`'s `target`. Contract, token and spender addresses, and a call's `to`, must be 0x addresses, as must every address in the other tools. The server also ships three prompts (`analyze_wallet`, `diagnose_transaction`, `explore_contract`) and the `evm://networks` resource, which lists every supported network as JSON.
 
 ### prepare
 
