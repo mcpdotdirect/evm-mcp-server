@@ -5,6 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { HttpRequestError, RpcRequestError, TimeoutError } from "viem";
 import type { Plan } from "../src/core/tools/prepare.js";
+import { check, presetPolicy } from "../src/signing/policy.js";
 import { buildProposal, feeCeiling, feeCeilingsFrom } from "../src/signing/proposal.js";
 import { rejectedByNode } from "../src/signing/send.js";
 
@@ -72,9 +73,9 @@ describe("buildProposal", () => {
     expect(proposal.movements[0]!.asset.keys).toEqual(["ETH"]);
   });
 
-  test("a listed token is named by its list symbol and by chain and address, an unlisted one only by address", () => {
+  test("a listed token is named by chain and address, then by its list symbol, an unlisted one only by address", () => {
     const listed = built({ kind: "transfer", amount: 5n, recipient: TO, token: { address: TOKEN, decimals: 6, listed: "USDC" } });
-    expect(listed.movements[0]!.asset.keys).toEqual(["USDC", `8453:${TOKEN}`]);
+    expect(listed.movements[0]!.asset.keys).toEqual([`8453:${TOKEN}`, "USDC"]);
     const unlisted = built({ kind: "transfer", amount: 5n, recipient: TO, token: { address: "0xAbCdEf0000000000000000000000000000000001", decimals: 6 } });
     expect(unlisted.movements[0]!.asset.keys).toEqual(["8453:0xabcdef0000000000000000000000000000000001"]);
   });
@@ -85,6 +86,21 @@ describe("buildProposal", () => {
     expect(limited.movements[0]).toMatchObject({ kind: "approval", amount: 7n });
     const unlimited = built({ kind: "approve", amount: 7n, spender: SPENDER, unlimited: true, token: { address: TOKEN, decimals: 6 } });
     expect(unlimited.risks).toEqual([{ flag: "unlimited-approval", note: expect.stringContaining("with no limit") }]);
+  });
+
+  test("a cap set by address beats a cap set by symbol for the same listed token, and a symbol cap alone still applies", () => {
+    const proposal = built({ kind: "transfer", amount: 50_000_000n, recipient: TO, token: { address: TOKEN, decimals: 6, listed: "USDC" } });
+    const units = (amount: bigint) => amount * 10n ** 18n;
+    const caps = {
+      ETH: { perTx: 10n ** 18n, per24h: 10n ** 18n },
+      USDC: { perTx: units(100n), per24h: units(500n) },
+      [`8453:${TOKEN}`]: { perTx: units(10n), per24h: units(20n) },
+    };
+    expect(check({ ...presetPolicy("standard"), caps }, proposal)).toMatchObject({ ok: false, reason: expect.stringContaining("limit is 10 per transaction") });
+    const looser = check({ ...presetPolicy("standard"), caps: { ...caps, [`8453:${TOKEN}`]: { perTx: units(60n), per24h: units(60n) } } }, proposal);
+    expect(looser.ok && looser.debits.map((debit) => debit.key)).toEqual([`8453:${TOKEN}`, "ETH"]);
+    const symbolOnly = check({ ...presetPolicy("standard"), caps: { ETH: caps.ETH, USDC: caps.USDC } }, proposal);
+    expect(symbolOnly.ok && symbolOnly.debits.map((debit) => debit.key)).toEqual(["USDC", "ETH"]);
   });
 
   test("a call the server cannot classify says so", () => {

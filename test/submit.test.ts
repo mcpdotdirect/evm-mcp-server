@@ -543,6 +543,27 @@ describe("submit and the account's nonce", () => {
     expect(results.map(({ data }) => data?.status)).toEqual(["sent", "sent"]);
     expect(raw.map((serialized) => parseTransaction(serialized).nonce).sort()).toEqual([7, 8]);
   });
+
+  test("a send that fails does not block the next one waiting for the same account", async () => {
+    // The first send's signing fails after a delay, while the second send is already queued behind it.
+    let failures = 0;
+    const flaky = keySigner(async (transaction) => {
+      if (transaction.value === parseEther("0.1") && failures === 0) {
+        failures += 1;
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        throw new Error("the device is locked");
+      }
+      return account.signTransaction(transaction);
+    });
+    const { call, raw } = await setup({ signer: flaky, policy: policyWith({ confirm: "never" }) });
+    const [failed, sent] = await Promise.all([call(transfer("0.1")), call(transfer("0.2"))]);
+    expect(failed.isError).toBe(true);
+    expect(sent.data?.status).toBe("sent");
+    expect(raw).toHaveLength(1);
+    expect(parseTransaction(raw[0]!).nonce).toBe(7);
+    const { data } = await call(transfer("0.1"));
+    expect(data?.status).toBe("sent");
+  });
 });
 
 describe("telling a refusal from a send whose outcome is unknown", () => {

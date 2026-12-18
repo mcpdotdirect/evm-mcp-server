@@ -25,13 +25,14 @@ export function nativeAsset(chain: ProposalSource["chain"]): Asset {
 }
 
 /**
- * An ERC-20 as the policy names it: by the list's symbol when the token is on Uniswap's list, and
- * always by chain and address. A token's own symbol is a claim, so it is never a key.
+ * An ERC-20 as the policy names it: always by chain and address, and by the list's symbol when the
+ * token is on Uniswap's list. The address comes first, so a cap set for this one token beats a cap
+ * set by symbol. A token's own symbol is a claim, so it is never a key.
  */
 function tokenAsset(chainId: number, token: NonNullable<NonNullable<Plan["effects"]>["token"]>): Asset {
   const address = `${chainId}:${token.address.toLowerCase()}`;
   return {
-    keys: token.listed ? [token.listed, address] : [address],
+    keys: token.listed ? [address, token.listed] : [address],
     label: tokenShortLabel(chainId, token.address),
     decimals: token.decimals,
   };
