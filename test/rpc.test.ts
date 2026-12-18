@@ -194,8 +194,17 @@ describe("redactSecrets", () => {
   test("matches the private key derived from EVM_MNEMONIC", () => {
     const mnemonicOnly = { EVM_MNEMONIC: env.EVM_MNEMONIC };
     expect(redactSecrets(`derived: ${key}`, mnemonicOnly)).toBe("derived: [redacted]");
+    expect(redactSecrets(`derived: ${key}`, { ...mnemonicOnly, EVM_ACCOUNT_INDEX: "  " })).toBe("derived: [redacted]");
     const second = toHex(mnemonicToAccount(env.EVM_MNEMONIC, { accountIndex: 1 }).getHdKey().privateKey!);
     expect(redactSecrets(second, { ...mnemonicOnly, EVM_ACCOUNT_INDEX: "1" })).toBe("[redacted]");
+  });
+
+  test("matches the key the signer derives from a mnemonic written in capitals, across lines or with extra spaces", () => {
+    const ugly = [env.EVM_MNEMONIC.toUpperCase(), env.EVM_MNEMONIC.replaceAll(" ", "\n"), `  ${env.EVM_MNEMONIC.replaceAll(" ", "   ")}  `];
+    for (const written of ugly) {
+      expect(redactSecrets(`derived: ${key}`, { EVM_MNEMONIC: written })).toBe("derived: [redacted]");
+      expect(redactSecrets(written, { EVM_MNEMONIC: written })).not.toMatch(/junk/i);
+    }
   });
 
   test("matches a mnemonic inside JSON-encoded text", () => {
