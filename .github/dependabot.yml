@@ -2,7 +2,6 @@ version: 2
 updates:
   - package-ecosystem: bun
     directory: /
-    target-branch: v3
     schedule:
       interval: weekly
     groups:
@@ -10,6 +9,5 @@ updates:
         update-types: [minor, patch]
   - package-ecosystem: github-actions
     directory: /
-    target-branch: v3
     schedule:
       interval: weekly
