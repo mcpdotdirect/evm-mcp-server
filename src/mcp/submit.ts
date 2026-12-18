@@ -48,7 +48,7 @@ export interface SubmitDeps {
 }
 
 /** The sender is the signer's account, so a caller cannot name one; and the review page belongs to `prepare`. */
-export const submitInput = prepareInput.omit({ from: true, reviewPage: true });
+const submitInput = prepareInput.omit({ from: true, reviewPage: true });
 type SubmitInput = z.infer<typeof submitInput>;
 type Request = SubmitInput & { from: Address };
 

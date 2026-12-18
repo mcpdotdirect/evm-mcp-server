@@ -45,7 +45,5 @@ const SUBMIT = [
 ];
 
 /** What the server tells a client at startup. The opening says whether this server can sign. */
-export const serverInstructions = (signing = false): string =>
+export const serverInstructions = (signing: boolean): string =>
   [signing ? SIGNING_OPENING : READ_ONLY_OPENING, ...(signing ? SUBMIT : []), ...BODY].join("\n");
-
-export const SERVER_INSTRUCTIONS = serverInstructions();

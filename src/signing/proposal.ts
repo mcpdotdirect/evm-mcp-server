@@ -19,7 +19,7 @@ export interface ProposalSource {
 }
 
 /** The native currency as the policy names it: its symbol, which the chain list gives. */
-export function nativeAsset(chain: ProposalSource["chain"]): Asset {
+function nativeAsset(chain: ProposalSource["chain"]): Asset {
   const label = onchainText(chain.nativeCurrency.symbol, MAX_SYMBOL) || "the native currency";
   return { keys: [chain.nativeCurrency.symbol], label, decimals: chain.nativeCurrency.decimals };
 }

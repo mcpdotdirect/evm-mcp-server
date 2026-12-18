@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Hex, PublicClient } from "viem";
 
 /**
@@ -61,8 +62,6 @@ export interface Mined {
   gasUsed: bigint;
   effectiveGasPrice: bigint;
 }
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * Polls for the receipt until `timeoutMs`, and gives undefined when it has not appeared or the
