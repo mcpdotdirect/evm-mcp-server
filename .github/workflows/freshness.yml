@@ -1,0 +1,31 @@
+name: Freshness
+
+# Weekly check that v3 stays current. It fails on a known advisory, a deprecated direct
+# dependency or a newer stable MCP specification, and lists outdated versions without failing.
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  freshness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v3
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile
+      - name: Advisories
+        run: bun audit
+      - name: Deprecated direct dependencies, MCP spec revision
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun scripts/check-freshness.ts

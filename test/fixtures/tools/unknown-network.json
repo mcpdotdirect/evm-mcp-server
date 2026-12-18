@@ -1,0 +1,14 @@
+{
+  "description": "a misspelled network is an error, not mainnet",
+  "recordedAt": "2026-12-04",
+  "tool": "get_balance",
+  "args": {
+    "address": "0x3304E22DDaa22bCdC5fCa2269b418046aE7b566A",
+    "network": "ethreum"
+  },
+  "calls": [],
+  "output": {
+    "isError": true,
+    "text": "Error fetching balance: Unsupported network: ethreum"
+  }
+}
