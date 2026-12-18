@@ -44,7 +44,7 @@
     "@modelcontextprotocol/sdk": "^1.22.0",
     "express": "^4.21.2",
     "viem": "^2.39.3",
-    "zod": "^3.24.3"
+    "zod": "^4.6.7"
   },
   "keywords": [
     "mcp",
