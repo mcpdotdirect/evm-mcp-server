@@ -529,6 +529,44 @@ describe("submit when the network does not answer cleanly", () => {
     expect(raw).toHaveLength(0);
     expect(await ledger.used("ETH")).toBe(0n);
   });
+
+  test("a node refusal that only arrives after a failover is not a clean refusal: delivery is unknown and the spend stays counted", async () => {
+    // One endpoint takes the raw transaction and times out; viem fails over to a second, which
+    // refuses it on a stricter local fee cap. The refusal is no proof it was turned away, because
+    // the first endpoint may already hold it, so its spend must stand rather than be released.
+    const { call, ledger, raw } = await setup({ send: { endpoints: ["timeout", "feecap"] } });
+    const { isError, data, text } = await call(transfer());
+    expect(isError).toBe(true);
+    expect(data?.error).toMatchObject({ code: "DELIVERY_UNKNOWN", retriable: false });
+    expect(text).toContain("It is not known whether the network received the transaction from 0xf39Fd6...2266");
+    expect(text).toContain("its spend stays counted against the cap");
+    expect(raw.length).toBeGreaterThanOrEqual(2); // both endpoints saw the transaction: a failover really happened
+    expect(await ledger.used("ETH")).toBeGreaterThan(ETH / 10n);
+  });
+
+  test("an 'already known' reply from an earlier endpoint also makes a later refusal unknown, not a clean refusal", async () => {
+    // The first endpoint answers that it already knows the transaction, so it holds it, then viem
+    // fails over to a second that refuses it on a local fee cap. A node that already knows it did
+    // not turn it away, so the spend must stand even though the final answer is a refusal.
+    const { call, ledger } = await setup({ send: { endpoints: ["known", "feecap"] } });
+    const { isError, data, text } = await call(transfer());
+    expect(isError).toBe(true);
+    expect(data?.error).toMatchObject({ code: "DELIVERY_UNKNOWN", retriable: false });
+    expect(text).toContain("its spend stays counted against the cap");
+    expect(await ledger.used("ETH")).toBeGreaterThan(ETH / 10n);
+  });
+
+  test("a refusal after a failover where every endpoint refused cleanly still releases the spend", async () => {
+    // The first endpoint refuses on a local fee cap, so viem fails over to the second, which refuses
+    // on the same cap. Every endpoint that answered turned the transaction away cleanly, so none of
+    // them took it and its spend is released even though a failover happened.
+    const { call, ledger, raw } = await setup({ send: { endpoints: ["feecap", "feecap"] } });
+    const { data, text } = await call(transfer());
+    expect(data).toMatchObject({ status: "refused", reason: expect.stringContaining("the network refused it"), next: "The spend was released" });
+    expect(text).toStartWith("Nothing was sent: the network refused it");
+    expect(await ledger.used("ETH")).toBe(0n);
+    expect(raw.length).toBeGreaterThanOrEqual(2); // both endpoints saw the transaction: a failover really happened
+  });
 });
 
 describe("submit and the account's nonce", () => {

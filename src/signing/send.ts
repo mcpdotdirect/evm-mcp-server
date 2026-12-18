@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Hex, PublicClient } from "viem";
 
@@ -54,6 +55,54 @@ export function rejectedByNode(error: unknown): boolean {
     if (current.name === "RpcRequestError" && typeof code === "number" && REFUSAL_CODES.has(code) && REFUSAL_WORDING.test(said)) refused = true;
   }
   return refused;
+}
+
+/**
+ * Per in-flight send: whether an earlier endpoint's attempt left it in doubt that the transaction
+ * was not taken. On a chain with more than one endpoint viem fails over silently between them, so
+ * one endpoint can take the transaction and a later one still refuse the send. Unless an earlier
+ * endpoint answered with a clean refusal, it may already hold the transaction, so a later refusal
+ * is no proof the transaction was turned away.
+ */
+interface InFlight {
+  ambiguous: boolean;
+}
+const inFlight = new AsyncLocalStorage<InFlight>();
+
+/**
+ * A viem fallback `onResponse` observer. For the send in flight it marks the attempt ambiguous
+ * whenever an endpoint errors with anything other than a clean refusal: a timeout, an "already
+ * known" reply, an internal or unrecognised error all leave open that the endpoint took the
+ * transaction, so a later endpoint's refusal then cannot release the spend. It is a no-op outside a
+ * send (no store, as on every read) and for any request other than the send.
+ */
+function observeAttempt(event: { method: string; status: "success" | "error"; error?: unknown }): void {
+  const current = inFlight.getStore();
+  if (!current || event.method !== "eth_sendRawTransaction") return;
+  if (event.status === "error" && !rejectedByNode(event.error)) current.ambiguous = true;
+}
+
+/** What became of a broadcast: sent (with its hash), refused outright by the node, or of unknown delivery. */
+export type Broadcast = { sent: Hex } | { refused: unknown } | { unknown: unknown };
+
+/**
+ * Sends the signed transaction and says what became of it. A node's refusal counts as a clean
+ * refusal, whose spend can be released, only when every earlier endpoint also refused cleanly:
+ * after a failover the refusal may come from a later endpoint while an earlier one already holds
+ * the transaction, so its delivery is unknown and its spend has to stand. On a single-endpoint
+ * chain no failover is possible and the refusal is taken at face value, as before.
+ */
+export async function broadcast(client: PublicClient, serialized: Hex): Promise<Broadcast> {
+  const transport = client.transport as unknown as { onResponse?: (fn: typeof observeAttempt) => void };
+  transport.onResponse?.(observeAttempt);
+  const attempt: InFlight = { ambiguous: false };
+  try {
+    const sent = await inFlight.run(attempt, () => client.sendRawTransaction({ serializedTransaction: serialized }));
+    return { sent };
+  } catch (error) {
+    if (rejectedByNode(error) && !attempt.ambiguous) return { refused: error };
+    return { unknown: error };
+  }
 }
 
 export interface Mined {

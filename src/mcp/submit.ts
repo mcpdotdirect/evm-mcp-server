@@ -20,7 +20,7 @@ import { preflight } from "../signing/preflight.js";
 import { check, type Verdict } from "../signing/policy.js";
 import { buildProposal, feeCeiling, feeCeilingsFrom } from "../signing/proposal.js";
 import { createLedger, type Ledger } from "../signing/ledger.js";
-import { awaitReceipt, rejectedByNode } from "../signing/send.js";
+import { awaitReceipt, broadcast } from "../signing/send.js";
 import type { SignerConfig } from "../signing/signer.js";
 import { confirmations as processConfirmations, createOperationDigest, isConfirmationState, type ConfirmationState, type Confirmations } from "./request-state.js";
 
@@ -205,7 +205,7 @@ export function registerSubmit(server: McpServer, deps: SubmitDeps): void {
     ledger ??= createLedger({ path: signing.ledgerPath });
     const reservation = await ledger.reserve(judged.verdict.debits);
     if (!reservation.ok) return refused(request, reservation);
-    const sending = await inOrder(`${chain.id}:${request.from}`, async (): Promise<{ hash: Hex } | { rejection: string }> => {
+    const sending = await inOrder(`${chain.id}:${request.from}`, async (): Promise<{ hash: Hex } | { rejection: string; released: boolean }> => {
       let serialized: Hex;
       try {
         const nonce = await client.getTransactionCount({ address: request.from, blockTag: "pending" });
@@ -219,24 +219,29 @@ export function registerSubmit(server: McpServer, deps: SubmitDeps): void {
         await ledger!.refund(reservation.id);
         throw toEvmError(error);
       }
-      try {
-        return { hash: await client.sendRawTransaction({ serializedTransaction: serialized }) };
-      } catch (error) {
-        if (rejectedByNode(error)) {
-          await ledger!.refund(reservation.id);
-          return { rejection: toEvmError(error).detail };
-        }
-        const expected = keccak256(serialized);
-        const explorer = chain.blockExplorers?.default.url;
-        throw new EvmError(
-          "DELIVERY_UNKNOWN",
-          `It is not known whether the network received the transaction from ${shortAddress(request.from)}. If it did, its hash is ${expected}`,
-          `Look that hash up${explorer ? ` (${explorer.replace(/\/$/, "")}/tx/${expected})` : ""}, or the account's recent transactions on a block explorer, before trying again; its spend stays counted against the cap`,
-        );
+      const outcome = await broadcast(client, serialized);
+      if ("sent" in outcome) return { hash: outcome.sent };
+      if ("refused" in outcome) {
+        // The node turned the transaction away and no earlier endpoint left its delivery in doubt
+        // (every endpoint that answered refused it cleanly), so it was certainly not sent anywhere:
+        // release its spend.
+        const released = await ledger!.refund(reservation.id);
+        return { rejection: toEvmError(outcome.refused).detail, released };
       }
+      // Its delivery is unknown: an endpoint may hold it, so the spend has to stand.
+      const expected = keccak256(serialized);
+      const explorer = chain.blockExplorers?.default.url;
+      throw new EvmError(
+        "DELIVERY_UNKNOWN",
+        `It is not known whether the network received the transaction from ${shortAddress(request.from)}. If it did, its hash is ${expected}`,
+        `Look that hash up${explorer ? ` (${explorer.replace(/\/$/, "")}/tx/${expected})` : ""}, or the account's recent transactions on a block explorer, before trying again; its spend stays counted against the cap`,
+      );
     });
     // The handoff makes its own network calls, so it runs after the queue is released.
-    if ("rejection" in sending) return refused(request, { reason: `the network refused it: ${sending.rejection}`, next: "The spend was released" }, "Nothing was sent");
+    if ("rejection" in sending) {
+      const next = sending.released ? "The spend was released" : "The spend could not be released, so it stays counted against the cap";
+      return refused(request, { reason: `the network refused it: ${sending.rejection}`, next }, "Nothing was sent");
+    }
     const { hash } = sending;
     const mined = await awaitReceipt(client, hash, receiptTimeoutMs, pollMs);
     const base = { hash, chainId: chain.id, from: request.from, to: plan.to };

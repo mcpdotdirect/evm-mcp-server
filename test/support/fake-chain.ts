@@ -3,8 +3,8 @@
  * eth_call by decoding against their ABI. Multicall3's aggregate3 is answered per inner call, the
  * way the real contract does. Nothing here touches a network.
  */
-import { custom, decodeFunctionData, encodeFunctionResult, keccak256, multicall3Abi, pad, parseTransaction, recoverTransactionAddress, HttpRequestError, RpcRequestError, TimeoutError, type Abi, type Hex } from "viem";
-import { setTransportProvider } from "../../src/core/services/clients.js";
+import { custom, decodeFunctionData, encodeFunctionResult, fallback, keccak256, multicall3Abi, pad, parseTransaction, recoverTransactionAddress, HttpRequestError, RpcRequestError, TimeoutError, type Abi, type Hex, type Transport } from "viem";
+import { isAnswerNotFailure, setTransportProvider } from "../../src/core/services/clients.js";
 
 export const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11";
 
@@ -51,6 +51,9 @@ export interface FakeChain {
   send?: FakeSend;
 }
 
+/** How one endpoint of a fallback treats the raw transaction: sends it on, never answers, refuses it on a local policy, or replies that it already knows it. */
+export type EndpointFault = "ok" | "timeout" | "feecap" | "known";
+
 export interface FakeSend {
   /** Collects each raw transaction as it arrives, in order. */
   raw?: Hex[];
@@ -60,6 +63,13 @@ export interface FakeSend {
    * ("upstream"), or says it already knows the transaction ("known").
    */
   reject?: "explicit" | "unavailable" | "timeout" | "upstream" | "known";
+  /**
+   * Instead of a single transport, a fallback over two endpoints, each answering reads as usual but
+   * on the raw transaction either sending it on ("ok"), never answering ("timeout"), refusing it on
+   * a local node policy ("feecap"), or replying that it already knows it ("known"). The one setup
+   * that drives viem's real failover between them.
+   */
+  endpoints?: readonly [EndpointFault, EndpointFault];
   /** What the receipt of a sent transaction shows: mined (the default), not yet mined, or mined and reverted. */
   receipt?: "mined" | "pending" | "reverted";
 }
@@ -102,7 +112,7 @@ export function fakeChain(chain: FakeChain): string[] {
       throw revert();
     }
   };
-  setTransportProvider((_endpoints, chainId) => custom({
+  const single = (chainId: number) => custom({
     async request({ method, params }) {
       const args = params as unknown[];
       if (method === "eth_chainId") return `0x${(chain.chainId ?? chainId).toString(16)}`;
@@ -175,6 +185,32 @@ export function fakeChain(chain: FakeChain): string[] {
       });
       return encodeFunctionResult({ abi: multicall3Abi, functionName: "aggregate3", result: results });
     },
-  }));
+  });
+  const faults = chain.send?.endpoints;
+  setTransportProvider(faults
+    ? (_endpoints, chainId) => fallback(faults.map((fault) => endpoint(single(chainId), fault, chain.send!)), { rank: false, shouldThrow: isAnswerNotFailure })
+    : (_endpoints, chainId) => single(chainId));
   return seen;
+}
+
+/**
+ * Wraps a transport as one endpoint of a fallback. Reads go through unchanged; a raw transaction is
+ * recorded and then, by the endpoint's fault, left unanswered (a timeout), refused on a local node
+ * policy (a fee-cap refusal), or answered with "already known" (the endpoint holds it), while an
+ * "ok" endpoint sends it on as the single transport does. All three faults make viem fail over.
+ */
+function endpoint(inner: Transport, fault: EndpointFault, send: FakeSend): Transport {
+  const base = inner({ retryCount: 0 } as never);
+  return custom({
+    async request(req: { method: string; params?: unknown }) {
+      if (req.method === "eth_sendRawTransaction" && fault !== "ok") {
+        send.raw?.push((req.params as Hex[])[0]);
+        const url = "http://127.0.0.1";
+        if (fault === "timeout") throw new TimeoutError({ body: {}, url });
+        const message = fault === "known" ? "already known" : "tx fee (1 ether) exceeds the configured cap (0.1 ether)";
+        throw new RpcRequestError({ body: {}, error: { code: -32000, message }, url });
+      }
+      return base.request(req as never);
+    },
+  });
 }
