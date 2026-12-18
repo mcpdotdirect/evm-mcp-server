@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/readme/banner.png" alt="EVM MCP Server: reads hundreds of EVM chains and prepares transactions, and never signs" width="100%">
+  <img src="docs/readme/banner.png" alt="evm-mcp-server: lets your AI assistant read EVM chains and prepare transactions" width="100%">
 </p>
 
 <p align="center">
