@@ -3,6 +3,7 @@ import { registerEVMResources } from "./resources.js";
 import { registerEVMTools } from "./tools.js";
 import { registerEVMPrompts } from "./prompts.js";
 import { SERVER_INFO, SERVER_INSTRUCTIONS } from "./protocol.js";
+import { confirmations } from "./request-state.js";
 
 /**
  * Builds one MCP server with every tool, resource and prompt registered. The stdio entry and
@@ -16,6 +17,8 @@ export function createServer(): McpServer {
       prompts: { listChanged: false },
     },
     instructions: SERVER_INSTRUCTIONS,
+    // A requestState comes back through the client, so it is checked before any handler sees it.
+    requestState: { verify: confirmations.codec.verify },
   });
   registerEVMResources(server);
   registerEVMTools(server);
