@@ -143,19 +143,29 @@ The only authentication the server sends is HTTP basic auth, from a user and pas
 
 At startup the server asks the service to sign a fresh random message, which it checks as a personal message (EIP-191), and refuses to start unless the signature recovers to `EVM_SIGNER_ADDRESS`. It waits 30 seconds for that answer and two minutes for each transaction; neither can be changed. A server that fails the check does not start, so none of its tools are available until the service answers.
 
-On the service side, each service signs for the one chain it was started with, so run one per chain you send on. A send on another chain fails with `SIGNER_ERROR` and nothing is sent: the service refuses it, or the transaction check below catches the other chain id.
+On the service side, each service signs for the one chain it was started with, so run one per chain you send on, with a server pointed at each. The startup check does not test the chain, so a server pointed at the wrong one finds out on its first send. A send on another chain fails with `SIGNER_ERROR` and nothing is sent: the service refuses it, or the transaction check below catches the other chain id.
 
 - **Web3Signer** runs in `eth1` mode with a key for the account (for example `--key-store-path` holding its key config) and `--chain-id` set to the chain you send on. It accepts requests only for the host names in `--http-host-allowlist`, so add the host in `EVM_SIGNER_URL` when it is not `localhost`.
-- **Clef** runs with `--http` (plus `--http.addr` and `--http.vhosts` when the server is not on the same machine), `--chainid` set to the chain you send on, and the account in its keystore. It asks a person to approve every request unless a rules file approves it, and an unanswered startup check stops the server from starting. For unattended use, store the account's password in Clef and give it a rules file that approves the startup message (`ApproveSignData`) and the transactions you allow (`ApproveTx`):
+- **Clef** runs with `--http` (plus `--http.addr` and `--http.vhosts` when the server is not on the same machine), `--chainid` set to the chain you send on, and the account in its keystore. It asks a person to approve every request unless a rules file approves it, and an unanswered startup check stops the server from starting. To run it without a person at its prompt, store the account's password in Clef and give it a rules file that approves the startup message (`ApproveSignData`) and the transactions you allow (`ApproveTx`). Clef still asks for its master seed password each time it starts:
 
   ```bash
   clef init                                          # once: the master seed that protects stored passwords
   clef setpw <address>                               # the account's keystore password
-  clef attest $(sha256sum rules.js | cut -d' ' -f1)  # after every change to rules.js
+  clef attest $(shasum -a 256 rules.js | cut -d' ' -f1)  # after every change to rules.js
   clef --keystore <dir> --chainid <id> --http --rules rules.js
   ```
 
-  The startup message is `evm-mcp-server signer check` followed by 32 random hex characters. Make `ApproveSignData` approve only a message of that form: a rule that approves any message lets anything that reaches Clef get any text signed by the account. Clef 1.17.3 is the last release bundled with geth; Clef now lives in `ethereum/clef`, which has no releases yet.
+  The startup message is `evm-mcp-server signer check` followed by 32 random hex characters. Clef's rules see it with the signed-message prefix in front. This rule approves that message and nothing else:
+
+  ```js
+  function ApproveSignData(req) {
+    var check = /^\x19Ethereum Signed Message:\n60evm-mcp-server signer check [0-9a-f]{32}$/;
+    if (req.messages.length == 1 && check.test(req.messages[0].value)) return "Approve";
+    return "Reject";
+  }
+  ```
+
+  A rule that approves any message lets anything that reaches Clef get any text signed by the account. Have each rule return `"Reject"` for what it does not approve: a request no rule answers waits for a person at Clef's prompt until the server gives up. Clef 1.17.3 is the last release bundled with geth; Clef now lives in `ethereum/clef`, which has no releases yet.
 
 Each signed transaction is checked against the one the server asked for (signer, type, chain, nonce, recipient, amount, data, gas and fees) before it is sent. When the service cannot be reached, refuses, takes too long, or returns something that does not match, `submit` fails with `SIGNER_ERROR`, nothing is sent, and the spend reservation is returned. If a person approves in Clef after the server gave up, the signature exists but the server never sends it; check the service's log after a timeout.
 
