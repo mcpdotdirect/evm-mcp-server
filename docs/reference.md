@@ -71,7 +71,7 @@ npx -p @mcpdotdirect/evm-mcp-server evm-cli read --chain base \
 
 ### Keystores: evm-cli wallet
 
-`evm-cli wallet` makes the keystore files the `keystore` signer opens and stores their passwords in the OS keychain. It asks for every key and password at a hidden prompt, refuses to run when stdin is not a terminal (so a secret is never read from a pipe or a flag), and never prints a key or a password. There is no export. It needs the OS keychain: where there is none, make the keystore with another tool (such as `cast wallet new <folder>`) and give the server its password with `EVM_KEYSTORE_PASSWORD_FILE`.
+`evm-cli wallet` makes the keystore files the `keystore` signer opens and stores their passwords in the OS keychain. It asks for every key and password at a hidden prompt (except `import --from-env`, which reads the key, and `EVM_ACCOUNT_INDEX` for a mnemonic, from the environment of the shell it runs in), refuses to run when stdin or stderr is not a terminal (so a secret is never read from a pipe or a flag), and never prints a key or a password. There is no export. It needs the OS keychain: where there is none, make the keystore with another tool (such as `cast wallet new <folder>`) and give the server its password with `EVM_KEYSTORE_PASSWORD_FILE`.
 
 ```bash
 evm-cli wallet create                     # a new key
