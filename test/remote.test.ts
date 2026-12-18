@@ -367,6 +367,12 @@ describe("remote signer: configuration", () => {
     }
   });
 
+  test("a URL that does not parse is refused with an example at the service's root", () => {
+    const next = refusal({ ...good, EVM_SIGNER_URL: "127.0.0.1:9000" }).next;
+    expect(next).toContain("http://127.0.0.1:9000 for Web3Signer or http://127.0.0.1:8550 for Clef");
+    expect(next).not.toContain("/rpc/");
+  });
+
   test("the account must be an address, and a mixed-case one must carry a valid checksum", () => {
     const wrongCase = ACCOUNT.address.replace(/[a-f]/, (letter) => letter.toUpperCase());
     for (const address of ["0x1234", "nonsense", ACCOUNT.address.slice(2), `${ACCOUNT.address}00`, wrongCase === ACCOUNT.address ? ACCOUNT.address.toUpperCase().replace("0X", "0x").replace(/[A-F]/, (l) => l.toLowerCase()) : wrongCase]) {

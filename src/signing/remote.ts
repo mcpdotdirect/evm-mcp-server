@@ -57,7 +57,7 @@ export function parseSignerUrl(raw: string | undefined): string {
   try {
     url = new URL(value);
   } catch {
-    throw invalid("EVM_SIGNER_URL is not a URL", "Set it to a full URL such as http://127.0.0.1:9000/rpc/v1");
+    throw invalid("EVM_SIGNER_URL is not a URL", "Set it to a full URL such as http://127.0.0.1:9000 for Web3Signer or http://127.0.0.1:8550 for Clef");
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     throw invalid("EVM_SIGNER_URL must start with https:// or http://", "Use the URL of your signing service");
