@@ -23,3 +23,16 @@ export function configureSigning(
   }
   return config;
 }
+
+/**
+ * Asks a signer that lives outside this process to prove it signs for the configured account, so
+ * a wrong address or a locked account stops the server at start rather than at the first send.
+ * Does nothing for a prepare-only server or a signer that holds its key here. Logs the account,
+ * never the signer's URL. Throws when the check fails; the caller stops the server with the message.
+ */
+export async function verifySigner(config: SignerConfig, log: (line: string) => void = (line) => console.error(line)): Promise<void> {
+  if (config.mode !== "signing" || !config.signer.verify) return;
+  log(`Checking that the signing service signs for ${config.signer.address()}`);
+  await config.signer.verify();
+  log("Signer check: passed");
+}

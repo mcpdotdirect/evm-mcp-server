@@ -19,6 +19,7 @@ export type EvmErrorCode =
   | "RPC_UNAVAILABLE"
   | "RPC_ERROR"
   | "DELIVERY_UNKNOWN"
+  | "SIGNER_ERROR"
   | "EXPLORER_UNAVAILABLE"
   | "INTERNAL";
 
