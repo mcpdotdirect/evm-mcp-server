@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { invalid } from "./invalid.js";
 
 /** The service name every keystore password is stored under. The account name is the checksummed address. */
-export const KEYCHAIN_SERVICE = "evm-mcp-server";
+const KEYCHAIN_SERVICE = "evm-mcp-server";
 
 export type { KeyringModule };
 
