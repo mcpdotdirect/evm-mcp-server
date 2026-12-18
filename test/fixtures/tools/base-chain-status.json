@@ -1,0 +1,124 @@
+{
+  "description": "Base's head block, gas price and endpoint labels",
+  "recordedAt": "2026-12-04",
+  "tool": "chains",
+  "args": {
+    "chain": "base"
+  },
+  "calls": [
+    {
+      "chainId": 8453,
+      "method": "eth_maxPriorityFeePerGas",
+      "params": [],
+      "result": "0xf4240"
+    },
+    {
+      "chainId": 8453,
+      "method": "eth_gasPrice",
+      "params": [],
+      "result": "0x60b4d2"
+    },
+    {
+      "chainId": 8453,
+      "method": "eth_getBlockByNumber",
+      "params": [
+        "latest",
+        false
+      ],
+      "result": {
+        "baseFeePerGas": "0x515f16",
+        "blobGasUsed": "0x2e80c",
+        "difficulty": "0x0",
+        "excessBlobGas": "0x0",
+        "extraData": "0x01000003e80000000500000000004c4b40",
+        "gasLimit": "0x2625a00",
+        "gasUsed": "0x1de51e",
+        "hash": "0x3071ef4adc1618d1894c41117c713bd88899dbdf5628f88a89fc0ea1f895d035",
+        "logsBloom": "0x00080480000420608000100002000000000000000000000040040001000000002000001000480002040042100002100000000002000020300208000208223000440000040040010810000008000080000000000000081080001000080000000000800000020000200000010000000840000000008084000000000010000a80000000000008001000800000002000000000048040002008000008000008080000020020024200000002020008001000002080000080010008000210800400008208008602000000410000482080080000208000000002000000020000000020040010081004840002200000003220000080000002000b00000008000000024000",
+        "miner": "0x4200000000000000000000000000000000000011",
+        "mixHash": "0x7875e3c6c4a2a1cf940e9fa483f758d7465ab8c8fd86641376146f2e6dbb0827",
+        "nonce": "0x0000000000000000",
+        "number": "0x3ed105c",
+        "parentBeaconBlockRoot": "0x1da240a7d9a2a91819808d8a6d1c848d175d903e7b6c8cb5da1cee328ba3e64e",
+        "parentHash": "0x46a022cbcb5d4aa1eeb50cbfe1d0e25e6567c7672f747a3ab5b215b4921e8e98",
+        "receiptsRoot": "0x7e0e3b89eebd77a0bff9808d21e48c0a0b1d24183164f9c2dc4def93b4dd0e38",
+        "requestsHash": "0xe3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "sha3Uncles": "0x1dcc4de8dec75d7aab85b567b6ccd41ad312451b948a7413f0a142fd40d49347",
+        "size": "0x12c8",
+        "stateRoot": "0xfb301638f82ed0da831cea786324348377cb3dc0a9492fb5197830fd349e148b",
+        "timestamp": "0x6b1256ad",
+        "timestampMs": "0x1a23fa29490",
+        "transactions": [
+          "0x9a0e2322f25908b7257f0cfd7a1db09fd767f5a59dfee488c9e1c467ba249930",
+          "0xe25e88c792ad2291136452d3f6525ce2d6c5b92a738ac67e549598024787703c",
+          "0xd6f5914a4ff9e03f0dd0f5f6b9973d7eda29ed406288ba05d0a16ace75609bdb",
+          "0x6c2c7f280f537b91c24d681ed0de7e14280d3c98b3d0ab6542a9bba625f9140e",
+          "0xb04178dd377bfbd69435f8b32af6c14029433e77974f3eb8795c5c28d8f816ce",
+          "0xc828d08609aef77f335e7017882a2021ef3a4d941c1833fe4eaeb044408a652c",
+          "0x2e519babf1261b73be17aadddb99354bb6f1fa90e9b069b799e8b4db59bd98bc",
+          "0xc0969ee14986c81a998e22b0eb7524750b1fd0ae1bb676cdb92e88df6520537a"
+        ],
+        "transactionsRoot": "0xb21ca6e8df720759490d6a17d626ab7757f5c1473a072dac1e8fdf1c845c52f7",
+        "uncles": [],
+        "withdrawals": [],
+        "withdrawalsRoot": "0xee8fc8c1dffff5074aa793e1a74b4c70ffa5f7cb15f9ab9c6c87c9c97352acba"
+      }
+    }
+  ],
+  "output": {
+    "isError": false,
+    "text": "Base (8453) is at block 65,867,868, mined 2026-12-04 05:59:09 UTC. Gas price is 0.006337746 gwei, so 21,000 gas costs about 0.000000133092666 ETH before any L1 data fee. Endpoints: public.",
+    "structuredContent": {
+      "chain": {
+        "id": 8453,
+        "name": "Base",
+        "nativeCurrency": {
+          "name": "Ether",
+          "symbol": "ETH",
+          "decimals": 18
+        },
+        "testnet": false
+      },
+      "head": {
+        "number": "65867868",
+        "hash": "0x3071ef4adc1618d1894c41117c713bd88899dbdf5628f88a89fc0ea1f895d035",
+        "parentHash": "0x46a022cbcb5d4aa1eeb50cbfe1d0e25e6567c7672f747a3ab5b215b4921e8e98",
+        "timestamp": "2026-12-04T05:59:09.000Z",
+        "transactions": 8,
+        "gasUsed": "1959198",
+        "gasLimit": "40000000",
+        "baseFeePerGas": {
+          "raw": "5332758",
+          "decimals": 9,
+          "formatted": "0.005332758"
+        },
+        "miner": "0x4200000000000000000000000000000000000011"
+      },
+      "gas": {
+        "gasPrice": {
+          "raw": "6337746",
+          "decimals": 9,
+          "formatted": "0.006337746"
+        },
+        "maxPriorityFeePerGas": {
+          "raw": "1000000",
+          "decimals": 9,
+          "formatted": "0.001"
+        },
+        "transferCost": {
+          "raw": "133092666000",
+          "decimals": 18,
+          "formatted": "0.000000133092666"
+        }
+      },
+      "meta": {
+        "chainId": 8453,
+        "blockNumber": "65867868",
+        "blockHash": "0x3071ef4adc1618d1894c41117c713bd88899dbdf5628f88a89fc0ea1f895d035",
+        "endpoints": [
+          "public"
+        ]
+      }
+    }
+  }
+}

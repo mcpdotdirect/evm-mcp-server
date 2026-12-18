@@ -1,5 +1,4 @@
 import { isIP } from "node:net";
-import type { Request, Response, NextFunction } from "express";
 
 /**
  * Host and Origin validation for the HTTP transport.
@@ -184,24 +183,4 @@ export function rawHeaderValues(rawHeaders: string[], name: string): string[] {
     }
   }
   return values;
-}
-
-export function hostOriginGuard(allowedHostnames: Set<string>) {
-  return (req: Request, res: Response, next: NextFunction) => {
-    // Read rawHeaders rather than req.headers: both runtimes collapse duplicates there, in opposite ways.
-    const reason = validateRequestHeaders(
-      { host: rawHeaderValues(req.rawHeaders, "host"), origin: rawHeaderValues(req.rawHeaders, "origin") },
-      allowedHostnames
-    );
-    if (reason) {
-      console.error(`Rejected request from ${req.ip}: ${reason}`);
-      res.status(403).json({
-        jsonrpc: "2.0",
-        error: { code: -32000, message: `Forbidden: ${reason}` },
-        id: null
-      });
-      return;
-    }
-    next();
-  };
 }

@@ -1,56 +1,24 @@
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/server";
 import { registerEVMResources } from "./resources.js";
 import { registerEVMTools } from "./tools.js";
 import { registerEVMPrompts } from "./prompts.js";
-import { getSupportedNetworks } from "../core/chains.js";
-import { isSigningEnabled, SIGNING_FLAG } from "../core/signing.js";
+import { SERVER_INFO, SERVER_INSTRUCTIONS } from "./protocol.js";
 
-// Create and start the MCP server
-async function startServer() {
-  try {
-    // Create a new MCP server instance with capabilities
-    const server = new McpServer(
-      {
-        name: "evm-mcp-server",
-        version: "2.0.0"
-      },
-      {
-        capabilities: {
-          tools: {
-            listChanged: true
-          },
-          resources: {
-            subscribe: false,
-            listChanged: true
-          },
-          prompts: {
-            listChanged: true
-          },
-          logging: {}
-        }
-      }
-    );
-
-    // Register all resources, tools, and prompts
-    registerEVMResources(server);
-    registerEVMTools(server);
-    registerEVMPrompts(server);
-
-    // Log server information
-    console.error(`EVM MCP Server v2.0.0 initialized`);
-    console.error(`Protocol: MCP 2025-06-18`);
-    console.error(`Supported networks: ${getSupportedNetworks().length} networks`);
-    console.error(isSigningEnabled()
-      ? `WARNING: signing and sending tools are ENABLED (${SIGNING_FLAG} is set). Any client of this server can sign and send from the configured wallet.`
-      : `Signing and sending tools are disabled. Set ${SIGNING_FLAG}=1 to enable them.`);
-    console.error("Server is ready to handle requests");
-
-    return server;
-  } catch (error) {
-    console.error("Failed to initialize server:", error);
-    process.exit(1);
-  }
+/**
+ * Builds one MCP server with every tool, resource and prompt registered. The stdio entry and
+ * the stateless HTTP handler both call it, the HTTP handler once per request.
+ */
+export function createServer(): McpServer {
+  const server = new McpServer(SERVER_INFO, {
+    capabilities: {
+      tools: { listChanged: false },
+      resources: { listChanged: false, subscribe: false },
+      prompts: { listChanged: false },
+    },
+    instructions: SERVER_INSTRUCTIONS,
+  });
+  registerEVMResources(server);
+  registerEVMTools(server);
+  registerEVMPrompts(server);
+  return server;
 }
-
-// Export the server creation function
-export default startServer;

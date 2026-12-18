@@ -1,3 +1,66 @@
+# [3.0.0](https://github.com/mcpdotdirect/evm-mcp-server/compare/v2.0.5...v3.0.0) (2026-12-17)
+
+* feat!: add the explain_tx tool and retire the last v2 tools ([36259c8](https://github.com/mcpdotdirect/evm-mcp-server/commit/36259c87075ad623aebc20aa329f8aa9f7c4f2fd))
+* feat!: add the balances tool for native, ERC-20 and NFT holdings ([5d491d0](https://github.com/mcpdotdirect/evm-mcp-server/commit/5d491d06a28dd032028cba099d65073d22e679d8))
+* feat!: add the inspect and token tools ([669db4d](https://github.com/mcpdotdirect/evm-mcp-server/commit/669db4d84ff34c7752cd50286e0a7916fa311496))
+* feat!: add the read tool for view calls by name or signature ([f30c708](https://github.com/mcpdotdirect/evm-mcp-server/commit/f30c708367fe2c1c6800438419bdb0698e98e3b4))
+* feat!: add the source tool for verified contract code ([0900c23](https://github.com/mcpdotdirect/evm-mcp-server/commit/0900c232b4d333f10705251ec0026f8751bf9815))
+* feat!: add the 3.0 output contract and the chains tool ([f313b64](https://github.com/mcpdotdirect/evm-mcp-server/commit/f313b64705bae757dc9249193e21bd0ac7c39114))
+* feat!: move to MCP SDK v2 with stateless HTTP ([46d2123](https://github.com/mcpdotdirect/evm-mcp-server/commit/46d2123698c8abb0baf8062ef6bda23687958143))
+* feat!: remove the unconfirmed signing tools, seven prompts and logging ([fb8f4ab](https://github.com/mcpdotdirect/evm-mcp-server/commit/fb8f4ab4659893b277fa878f800a80922c04747b))
+* chore!: move v3 tooling to TypeScript 7 and Node 22 ([d66fac8](https://github.com/mcpdotdirect/evm-mcp-server/commit/d66fac8f4b825e44aab3fdc32d801f298281cb35))
+
+### Bug Fixes
+
+* accept amounts written with trailing zeros ([0ee7de6](https://github.com/mcpdotdirect/evm-mcp-server/commit/0ee7de6fde22a86ea58573fd7f3ad2df8a42b2f8))
+* close RPC secret leaks in redaction and failover ([5796083](https://github.com/mcpdotdirect/evm-mcp-server/commit/57960838c694fb56c1d766f577b0b7ae626fd141))
+* decode explain_tx calldata and reverts by position ([f1682c7](https://github.com/mcpdotdirect/evm-mcp-server/commit/f1682c7f5e05d98d5fae6fbfcdd832b5dfd25730))
+* decode prepare's arguments by position and scan raw calldata for token calls ([039274b](https://github.com/mcpdotdirect/evm-mcp-server/commit/039274bba62aff0918b52880fc07b0792d69038f))
+* decode read outputs and errors by position ([cb6b105](https://github.com/mcpdotdirect/evm-mcp-server/commit/cb6b105f9e248c43c666012042491a38dc9893c0))
+* keep result fields named __proto__ through redaction ([73f12ca](https://github.com/mcpdotdirect/evm-mcp-server/commit/73f12ca8bf8fdc6f893f307c9368c8ac088476a4))
+* keep the old names of networks that renamed their token ([4f10596](https://github.com/mcpdotdirect/evm-mcp-server/commit/4f105966ec697c548c42a0e5f260aa6c81491b34))
+* make prepare show all of what is signed, from verified names only ([fe2cd5e](https://github.com/mcpdotdirect/evm-mcp-server/commit/fe2cd5eeb5991d6ade085b06ca8391a0440018a5))
+* redact node error details before capping them ([92de01a](https://github.com/mcpdotdirect/evm-mcp-server/commit/92de01ac948c0341e26bb9a602a0b7cc95d5732e))
+* redact what the ./core tool definitions return ([7faceb7](https://github.com/mcpdotdirect/evm-mcp-server/commit/7faceb7085de1639925b8169e6c89c028d89a761))
+* refuse an MCP_PORT that is not a port number ([069570c](https://github.com/mcpdotdirect/evm-mcp-server/commit/069570cb6db4b47f53ecaec3aa037c7b27b0b43a))
+* resolve a chain name only to its own network ([697fa9d](https://github.com/mcpdotdirect/evm-mcp-server/commit/697fa9d22e108e4861c8b148ce6f1513b9e55bc5))
+* show prepare's signed arguments exactly and flag token calls inside wrappers ([424f51c](https://github.com/mcpdotdirect/evm-mcp-server/commit/424f51cb050076a27f0bd5a75596670f4a8130ab))
+
+### Features
+
+* add an opt-in local review page to sign in a browser wallet ([428adc8](https://github.com/mcpdotdirect/evm-mcp-server/commit/428adc82b5cfa41c25abe2720fb85bbd6f4863d4))
+* add evm-cli and the ./core library export ([aeef1d0](https://github.com/mcpdotdirect/evm-mcp-server/commit/aeef1d039c653caee8f1ceb20a7a1d9914dcc257))
+* add per-chain RPC overrides with failover and redaction ([b5942a3](https://github.com/mcpdotdirect/evm-mcp-server/commit/b5942a3ace49fb77fefab4b18c498bb784da1f8e))
+* add the prepare tool for unsigned transfers, approvals and calls ([24b2604](https://github.com/mcpdotdirect/evm-mcp-server/commit/24b260408a9b293782b2ff525ca3aca8bfc6af43))
+* build the chain registry from viem plus a chains file ([df3025d](https://github.com/mcpdotdirect/evm-mcp-server/commit/df3025d2852fa7971d0d31b8dec69e186fe420ba))
+* plain-language output for non-technical users ([98e56e7](https://github.com/mcpdotdirect/evm-mcp-server/commit/98e56e79767a95e83b9e74fd17db9ff10cbbb6a4))
+* theme the review page in the dark mcp.direct style ([fc40522](https://github.com/mcpdotdirect/evm-mcp-server/commit/fc405228c832594c7757d01546f8bd1407b3b9ca))
+
+### BREAKING CHANGES
+
+* get_balance, get_token_balance, get_allowance,
+  get_nft_info and get_erc1155_balance are removed in favour of balances,
+  which takes chain and owner. There is no configured-wallet default for
+  the owner, and no tool reads EVM_PRIVATE_KEY or EVM_MNEMONIC.
+* get_chain_info, get_supported_networks, get_gas_price,
+  get_latest_block, get_block and get_wallet_address are replaced by
+  chains, which answers with a summary and structuredContent instead of
+  JSON text.
+* get_contract_abi is removed; source takes chain and
+  address in its place.
+* get_transaction, get_transaction_receipt and
+  wait_for_transaction are removed in favour of explain_tx, which takes
+  chain and hash and reports a pending transaction instead of waiting.
+* HTTP mode no longer issues sessions (GET and DELETE on
+  /mcp answer 405), and a non-loopback MCP_HOST or MCP_ALLOWED_HOSTS entry
+  stops the server instead of logging a warning.
+* Node.js 22 or later is required.
+* read_contract and multicall are removed; read takes
+  chain, address and function (or calls) in their place.
+* resolve_ens_name and lookup_ens_address are removed;
+  inspect covers both.
+* write_contract, transfer_native, transfer_erc20, approve_token_spending, sign_message and sign_typed_data are removed, and no setting brings them back. Only analyze_wallet, diagnose_transaction and explore_contract remain as prompts. The MCP logging capability is no longer declared.
+
 ## [2.0.5](https://github.com/mcpdotdirect/evm-mcp-server/compare/v2.0.4...v2.0.5) (2026-12-04)
 
 

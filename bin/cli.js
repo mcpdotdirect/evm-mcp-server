@@ -13,7 +13,7 @@ const require = createRequire(import.meta.url);
 const args = process.argv.slice(2);
 const httpMode = args.includes('--http') || args.includes('-h');
 
-console.log(`Starting EVM MCP Server in ${httpMode ? 'HTTP' : 'stdio'} mode...`);
+// Nothing may be written to stdout before the server starts: in stdio mode it carries JSON-RPC.
 
 // Determine which file to execute
 const scriptPath = resolve(__dirname, '../build', httpMode ? 'http-server.js' : 'index.js');
@@ -33,8 +33,14 @@ try {
     process.exit(1);
   });
 
+  // Pass the server's exit status on, so a refused startup fails for the caller too. A server
+  // stopped by a signal this wrapper forwarded counts as a clean stop.
+  let stopping = false;
+  server.on('exit', (code) => process.exit(code ?? (stopping ? 0 : 1)));
+
   // Handle clean shutdown
   const cleanup = () => {
+    stopping = true;
     if (!server.killed) {
       server.kill();
     }

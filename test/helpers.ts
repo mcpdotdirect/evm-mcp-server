@@ -1,8 +1,7 @@
 import { request } from "node:http";
 import { connect, createServer } from "node:net";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { InMemoryTransport, McpServer } from "@modelcontextprotocol/server";
 import { registerEVMTools } from "../src/mcp/tools.js";
 
 // anvil's well-known account #0. Throwaway test key, never funded on a live network.
@@ -11,15 +10,19 @@ export const ANVIL_ADDRESS = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
 export const ANVIL_MNEMONIC = "test test test test test test test test test test test junk";
 export const ANVIL_ADDRESS_1 = "0x70997970C51812dc3A010C7d01b50e0d17dc79C8";
 
-/** Connects an in-memory MCP client to a server with only the EVM tools registered. */
-export async function connectToolsClient(): Promise<Client> {
-  const server = new McpServer({ name: "test", version: "0.0.0" });
-  registerEVMTools(server);
+/** Connects an in-memory MCP client to a server; by default one with only the EVM tools registered. */
+export async function connectClient(server: McpServer): Promise<Client> {
   const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
   await server.connect(serverTransport);
   const client = new Client({ name: "test-client", version: "0.0.0" });
   await client.connect(clientTransport);
   return client;
+}
+
+export function connectToolsClient(): Promise<Client> {
+  const server = new McpServer({ name: "test", version: "0.0.0" });
+  registerEVMTools(server);
+  return connectClient(server);
 }
 
 export function resultText(result: any): string {
@@ -90,7 +93,7 @@ export async function startHttpServer(env: Record<string, string> = {}, runtime:
     }
   })();
   const deadline = Date.now() + 15_000;
-  while (!output.includes("MCP Server initialized successfully") || !output.includes("EVM MCP Server running at")) {
+  while (!output.includes("MCP endpoint: http://")) {
     if (proc.exitCode !== null || Date.now() > deadline) {
       proc.kill();
       throw new Error(`HTTP server did not start:\n${output}`);
@@ -190,29 +193,28 @@ export const INITIALIZE = {
   jsonrpc: "2.0",
   id: 1,
   method: "initialize",
-  params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "attacker", version: "1" } },
+  params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "attacker", version: "1" } },
 };
 
-/** Runs the MCP handshake over HTTP and returns the session id. */
-export async function openSession(port: number, headers: Record<string, string> = {}): Promise<string> {
-  const init = await httpRequest({ port, method: "POST", path: "/mcp", headers, body: INITIALIZE });
-  const sessionId = init.headers["mcp-session-id"];
-  if (init.status !== 200 || typeof sessionId !== "string") {
-    throw new Error(`initialize failed: ${init.status} ${init.body}`);
-  }
-  await httpRequest({
-    port, method: "POST", path: "/mcp",
-    headers: { ...headers, "mcp-session-id": sessionId },
-    body: { jsonrpc: "2.0", method: "notifications/initialized" },
-  });
-  return sessionId;
+/**
+ * Connects an SDK client to the HTTP server. `modern` pins MCP 2026-07-28; `legacy` runs the
+ * 2025-11-25 initialize handshake, as older clients do.
+ */
+export async function connectHttpClient(port: number, era: "modern" | "legacy"): Promise<Client> {
+  const client = new Client(
+    { name: "test-client", version: "0.0.0" },
+    { versionNegotiation: { mode: era === "modern" ? { pin: "2026-07-28" } : "legacy" } }
+  );
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}/mcp`)));
+  return client;
 }
 
-export async function callToolOverHttp(port: number, sessionId: string, name: string, args: Record<string, unknown>) {
-  const res = await httpRequest({
-    port, method: "POST", path: "/mcp",
-    headers: { "mcp-session-id": sessionId },
-    body: { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } },
-  });
+/** Sends one stateless 2025-era JSON-RPC request to /mcp: no initialize and no session first. */
+export async function postMcp(port: number, body: unknown, headers: Record<string, string> = {}): Promise<HttpResponse> {
+  return httpRequest({ port, method: "POST", path: "/mcp", headers, body });
+}
+
+export async function callToolOverHttp(port: number, name: string, args: Record<string, unknown>) {
+  const res = await postMcp(port, { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } });
   return rpcMessage(res.body);
 }
