@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { appendFileSync, closeSync, mkdirSync, openSync, readFileSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { formatScaled, type Debit } from "./policy.js";
 
 /**
@@ -145,8 +146,6 @@ export function createLedger(options: LedgerOptions): Ledger {
     }
     return entries;
   }
-
-  const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
   const gone = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === "ENOENT";
 

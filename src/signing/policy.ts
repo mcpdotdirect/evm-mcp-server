@@ -102,7 +102,7 @@ export function presetPolicy(mode: PolicyMode): Policy {
 }
 
 /** An amount in the asset's own units, scaled to the common precision. Callers refuse assets with more than 18 decimals first. */
-export function toScaled(amount: bigint, decimals: number): bigint {
+function toScaled(amount: bigint, decimals: number): bigint {
   return amount * 10n ** BigInt(SCALE - decimals);
 }
 
