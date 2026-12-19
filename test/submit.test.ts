@@ -33,6 +33,10 @@ const OTHER = "0x5555555555555555555555555555555555555555";
 // On Uniswap's token list (USDC on Base) and the curated spender list (Permit2).
 const KNOWN = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3";
+// Canonical spend-window keys for these sends on Base (chain 8453): native by a fixed marker,
+// a token by its lowercased address, whichever way its cap was named.
+const NATIVE_KEY = "8453:native";
+const USDC_KEY = `8453:${KNOWN.toLowerCase()}`;
 
 const ETH = 10n ** 18n;
 const FEES = { baseFee: 1_000_000_000n, priority: 100_000_000n, gasPrice: 1_100_000_000n };
@@ -171,7 +175,7 @@ describe("submit sends what the person approved", () => {
     expect(text).toStartWith("Send 0.1 ETH to 0x222222...2222, on Base. Sent and mined in block 101.");
     expect(text).toContain(`/tx/${hash}`);
     // The value and the most the fee can cost are counted against the ETH cap: 0.1 ETH plus 25,200 gas at 1.3 gwei.
-    expect(await ledger.used("ETH")).toBe(ETH / 10n + 32_760_000_000_000n);
+    expect(await ledger.used(NATIVE_KEY)).toBe(ETH / 10n + 32_760_000_000_000n);
   });
 
   test("an ERC-20 transfer of a listed token is signed as the token's transfer call", async () => {
@@ -185,7 +189,7 @@ describe("submit sends what the person approved", () => {
     expect(sent.value).toBeUndefined();
     expect(decodeFunctionData({ abi: erc20Abi, data: sent.data! })).toMatchObject({ functionName: "transfer", args: [TO, 25_000_000n] });
     expect(data).toMatchObject({ status: "sent", to: KNOWN });
-    expect(await ledger.used("USDC")).toBe(25n * ETH);
+    expect(await ledger.used(USDC_KEY)).toBe(25n * ETH);
   });
 
   test("an approval of an exact amount to a spender", async () => {
@@ -235,7 +239,7 @@ describe("submit sends what the person approved", () => {
     expect(forms).toHaveLength(0);
     expect(raw).toHaveLength(1);
     expect(data?.status).toBe("sent");
-    expect(await ledger.used("ETH")).toBe(0n);
+    expect(await ledger.used(NATIVE_KEY)).toBe(0n);
   });
 });
 
@@ -284,7 +288,7 @@ describe("submit never signs what it should not", () => {
       const { data } = await call(transfer());
       expect(data).toMatchObject({ status: "refused", reason: `the person ${answer === "decline" ? "declined" : "cancelled"} it` });
       expect(raw).toHaveLength(0);
-      expect(await ledger.used("ETH")).toBe(0n);
+      expect(await ledger.used(NATIVE_KEY)).toBe(0n);
     }
   });
 
@@ -403,7 +407,7 @@ describe("submit and the fee", () => {
     expect(data).toMatchObject({ status: "refused", next: "Ask again to approve it as it is now" });
     expect(data?.reason).toContain("its fee has risen above what they were shown");
     expect(raw).toHaveLength(0);
-    expect(await ledger.used("ETH")).toBe(0n);
+    expect(await ledger.used(NATIVE_KEY)).toBe(0n);
   });
 
   test("a fee estimate that is more than twice the node's is refused by the policy", async () => {
@@ -450,7 +454,7 @@ describe("submit and the signing policy", () => {
     const { call, ledger, raw } = await setup({
       policy: policyWith({ caps: { ETH: { perTx: ETH, per24h: ETH / 5n } } }),
       answer: async (_form, code) => {
-        await ledger.reserve([{ key: "ETH", amount: ETH / 10n, cap: { perTx: ETH, per24h: ETH / 5n } }]);
+        await ledger.reserve([{ key: NATIVE_KEY, amount: ETH / 10n, cap: { perTx: ETH, per24h: ETH / 5n } }]);
         return { action: "accept", content: { code } };
       },
     });
@@ -474,7 +478,7 @@ describe("submit when the network does not answer cleanly", () => {
     expect(data).toMatchObject({ status: "refused", reason: expect.stringContaining("the network refused it"), next: "The spend was released" });
     expect(text).toStartWith("Nothing was sent: the network refused it");
     expect(raw).toHaveLength(1);
-    expect(await ledger.used("ETH")).toBe(0n);
+    expect(await ledger.used(NATIVE_KEY)).toBe(0n);
   });
 
   test("an endpoint that does not answer, or times out, leaves the spend counted and says it is not known if it landed", async () => {
@@ -485,7 +489,7 @@ describe("submit when the network does not answer cleanly", () => {
       expect(data?.error).toMatchObject({ code: "DELIVERY_UNKNOWN", retriable: false });
       expect(text).toContain("It is not known whether the network received the transaction from 0xf39Fd6...2266");
       expect(text).toContain("its spend stays counted against the cap");
-      expect(await ledger.used("ETH")).toBeGreaterThan(ETH / 10n);
+      expect(await ledger.used(NATIVE_KEY)).toBeGreaterThan(ETH / 10n);
     }
   });
 
@@ -502,7 +506,7 @@ describe("submit when the network does not answer cleanly", () => {
       const { call, ledger } = await setup({ send: { reject } });
       const { data } = await call(transfer());
       expect(data?.error).toMatchObject({ code: "DELIVERY_UNKNOWN" });
-      expect(await ledger.used("ETH")).toBeGreaterThan(ETH / 10n);
+      expect(await ledger.used(NATIVE_KEY)).toBeGreaterThan(ETH / 10n);
     }
   });
 
@@ -519,7 +523,7 @@ describe("submit when the network does not answer cleanly", () => {
     const { data, text } = await call(transfer());
     expect(data).toMatchObject({ status: "reverted", blockNumber: "101" });
     expect(text).toContain("reverted, so it did not take effect and the fee was spent");
-    expect(await ledger.used("ETH")).toBeGreaterThan(ETH / 10n);
+    expect(await ledger.used(NATIVE_KEY)).toBeGreaterThan(ETH / 10n);
   });
 
   test("a signer that fails sends nothing and leaves no spend behind", async () => {
@@ -527,7 +531,7 @@ describe("submit when the network does not answer cleanly", () => {
     const { isError } = await call(transfer());
     expect(isError).toBe(true);
     expect(raw).toHaveLength(0);
-    expect(await ledger.used("ETH")).toBe(0n);
+    expect(await ledger.used(NATIVE_KEY)).toBe(0n);
   });
 
   test("a node refusal that only arrives after a failover is not a clean refusal: delivery is unknown and the spend stays counted", async () => {
@@ -541,7 +545,7 @@ describe("submit when the network does not answer cleanly", () => {
     expect(text).toContain("It is not known whether the network received the transaction from 0xf39Fd6...2266");
     expect(text).toContain("its spend stays counted against the cap");
     expect(raw.length).toBeGreaterThanOrEqual(2); // both endpoints saw the transaction: a failover really happened
-    expect(await ledger.used("ETH")).toBeGreaterThan(ETH / 10n);
+    expect(await ledger.used(NATIVE_KEY)).toBeGreaterThan(ETH / 10n);
   });
 
   test("an 'already known' reply from an earlier endpoint also makes a later refusal unknown, not a clean refusal", async () => {
@@ -553,7 +557,7 @@ describe("submit when the network does not answer cleanly", () => {
     expect(isError).toBe(true);
     expect(data?.error).toMatchObject({ code: "DELIVERY_UNKNOWN", retriable: false });
     expect(text).toContain("its spend stays counted against the cap");
-    expect(await ledger.used("ETH")).toBeGreaterThan(ETH / 10n);
+    expect(await ledger.used(NATIVE_KEY)).toBeGreaterThan(ETH / 10n);
   });
 
   test("a refusal after a failover where every endpoint refused cleanly still releases the spend", async () => {
@@ -564,7 +568,7 @@ describe("submit when the network does not answer cleanly", () => {
     const { data, text } = await call(transfer());
     expect(data).toMatchObject({ status: "refused", reason: expect.stringContaining("the network refused it"), next: "The spend was released" });
     expect(text).toStartWith("Nothing was sent: the network refused it");
-    expect(await ledger.used("ETH")).toBe(0n);
+    expect(await ledger.used(NATIVE_KEY)).toBe(0n);
     expect(raw.length).toBeGreaterThanOrEqual(2); // both endpoints saw the transaction: a failover really happened
   });
 });
@@ -664,10 +668,10 @@ describe("the preflight seam", () => {
     const calls: PreflightTransaction[] = [];
     let spentWhenCalled: bigint | undefined;
     const { call, ledger } = await setup({ policy: policyWith({ confirm: "never" }) });
-    setPreflight(async (transaction) => { calls.push(transaction); spentWhenCalled = await ledger.used("ETH"); });
+    setPreflight(async (transaction) => { calls.push(transaction); spentWhenCalled = await ledger.used(NATIVE_KEY); });
     expect((await call(transfer())).data?.status).toBe("sent");
     expect(spentWhenCalled).toBe(0n);
-    expect(await ledger.used("ETH")).toBeGreaterThan(0n);
+    expect(await ledger.used(NATIVE_KEY)).toBeGreaterThan(0n);
 
     // A transaction the policy refuses never reaches it.
     calls.length = 0;
@@ -682,7 +686,7 @@ describe("the preflight seam", () => {
     expect(isError).toBe(true);
     expect(raw).toHaveLength(0);
     expect(forms).toHaveLength(0);
-    expect(await ledger.used("ETH")).toBe(0n);
+    expect(await ledger.used(NATIVE_KEY)).toBe(0n);
   });
 
   test("does nothing by default", async () => {

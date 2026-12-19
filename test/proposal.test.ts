@@ -98,9 +98,9 @@ describe("buildProposal", () => {
     };
     expect(check({ ...presetPolicy("standard"), caps }, proposal)).toMatchObject({ ok: false, reason: expect.stringContaining("limit is 10 per transaction") });
     const looser = check({ ...presetPolicy("standard"), caps: { ...caps, [`8453:${TOKEN}`]: { perTx: units(60n), per24h: units(60n) } } }, proposal);
-    expect(looser.ok && looser.debits.map((debit) => debit.key)).toEqual([`8453:${TOKEN}`, "ETH"]);
+    expect(looser.ok && looser.debits.map((debit) => debit.key)).toEqual([`8453:${TOKEN}`, "8453:native"]);
     const symbolOnly = check({ ...presetPolicy("standard"), caps: { ETH: caps.ETH, USDC: caps.USDC } }, proposal);
-    expect(symbolOnly.ok && symbolOnly.debits.map((debit) => debit.key)).toEqual(["USDC", "ETH"]);
+    expect(symbolOnly.ok && symbolOnly.debits.map((debit) => debit.key)).toEqual([`8453:${TOKEN}`, "8453:native"]);
   });
 
   test("a call the server cannot classify says so", () => {
