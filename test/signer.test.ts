@@ -182,11 +182,11 @@ describe("signer configuration", () => {
   });
 
   test("backends planned for later releases are refused as unavailable, not as unknown", () => {
-    for (const name of ["keystore", "ledger", "safe", "session"]) {
+    for (const name of ["ledger", "safe", "session"]) {
       const error = refusal({ EVM_SIGNER: name });
       expect(error.code).toBe("SIGNER_CONFIG_INVALID");
       expect(error.detail).toBe(`EVM_SIGNER=${name} is not available in this release`);
-      expect(error.next).toContain("EVM_SIGNER to env");
+      expect(error.next).toContain("EVM_SIGNER to keystore");
     }
     const adapter = refusal({ EVM_SIGNER: "adapter:some-package" });
     expect(adapter.detail).toContain("not available in this release");
@@ -197,7 +197,7 @@ describe("signer configuration", () => {
     for (const name of ["ENV ", "yes", "1", "true", "prepare"]) {
       const error = refusal({ EVM_SIGNER: name });
       expect(error.detail).toContain("is not a signer");
-      expect(error.next).toContain("EVM_SIGNER to env");
+      expect(error.next).toContain("EVM_SIGNER to keystore");
       expect(error.message).not.toContain(name.trim());
     }
   });

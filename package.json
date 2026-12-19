@@ -27,9 +27,9 @@
     "start": "bun run src/index.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "build": "bun build src/index.ts --outdir build --target node && bun run build:cli && bun run build:core",
-    "build:http": "bun build src/mcp/http-server.ts --outdir build --target node --outfile http-server.js",
-    "build:cli": "bun build src/cli/main.ts --target node --outfile build/cli.js",
+    "build": "bun build src/index.ts --outdir build --target node --external @napi-rs/keyring && bun run build:cli && bun run build:core",
+    "build:http": "bun build src/mcp/http-server.ts --outdir build --target node --outfile http-server.js --external @napi-rs/keyring",
+    "build:cli": "bun build src/cli/main.ts --target node --outfile build/cli.js --external @napi-rs/keyring",
     "build:core": "bun build src/core/index.ts --target node --packages external --outfile build/core.js && tsc -p tsconfig.build.json",
     "dev": "bun --watch src/index.ts",
     "start:http": "bun run src/mcp/http-server.ts",
@@ -84,5 +84,8 @@
   "homepage": "https://github.com/mcpdotdirect/evm-mcp-server#readme",
   "publishConfig": {
     "access": "public"
+  },
+  "optionalDependencies": {
+    "@napi-rs/keyring": "2.1.2"
   }
 }
