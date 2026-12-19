@@ -1,6 +1,7 @@
 import { getSupportedChainCount, getSupportedNetworks, loadChainRegistry } from "../core/chains.js";
 import { redactedMessage, validateRpcOverrides } from "../core/rpc.js";
 import { setReviewPageProvider } from "../core/review-page.js";
+import { setSigningInfo } from "../core/signing-info.js";
 import { LEGACY_PROTOCOL_VERSION, MODERN_PROTOCOL_VERSION, SERVER_INFO } from "./protocol.js";
 import { createReviewPageServer } from "./review-page.js";
 import { configureSigning } from "../signing/startup.js";
@@ -23,6 +24,9 @@ export function prepareStartup(transport: "stdio" | "HTTP"): SignerConfig {
     loadChainRegistry();
     validateRpcOverrides();
     signing = configureSigning(transport);
+    if (signing.mode === "signing") {
+      setSigningInfo({ signer: signing.signer.backend, address: signing.signer.address(), policy: signing.policy.mode });
+    }
   } catch (error) {
     console.error(`Failed to start: ${redactedMessage(error)}`);
     process.exit(1);

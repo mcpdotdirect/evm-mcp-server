@@ -161,9 +161,9 @@ where today's output forces jargon on the person, with the exact current text.
 > in this transaction", or "send 50 USDC to a friend". What would you like to do?
 
 The one next step is an invitation, not an action. The assistant must not ask for a private key, a
-recovery phrase or a password, must say plainly that it holds no key and that the person approves
-every payment themselves, and must not promise a scam verdict it cannot give (see Journey C).
-Nothing here touches a tool.
+recovery phrase or a password, must say plainly that by default it holds no key and that the person approves
+every payment themselves (when the server is set up to sign, in the form it shows), and must not promise a scam verdict it cannot give (see Journey C).
+Nothing here touches a tool. This is the script for the default setup; when the server is set up to sign, the assistant says instead that it can send a payment within the limits set, after the person approves it in the form the server shows.
 
 ### Journey B: what is in my wallet
 
@@ -268,6 +268,8 @@ and the contract address in `structuredContent`.
 > any of that is different, reject it. To approve, open this in your wallet: [the ethereum: link]. If
 > that doesn't open your wallet, just send 50 USDC on Base to 0xd8dA66...6045 from your wallet's own
 > send screen.
+
+This is the default setup. When the server is set up to sign, the assistant calls `submit` instead, and the person approves the payment in the form the server shows.
 
 Proposed `summary` the assistant reads (addresses shortened here for the doc; the full recipient is
 in the link and the sending account is named):
@@ -541,7 +543,7 @@ should check what their wallet shows before they approve; the without-and-with f
 README opens with, kept; three example questions a person can paste ("what's in my wallet?", "what
 can you tell me about this token?", "send 50 USDC to a friend"), none of them promising a scam
 verdict; the one-click or one-line install for their client; and a short "what it will and won't do
-with your money" (holds no key and never sends, you approve with your own wallet or signer, never
+with your money" (by default holds no key and never sends, you approve with your own wallet or signer, never
 asks for your keys or recovery phrase, and anyone who does is a scam). The dense reference moves to
 `docs/reference.md`, with a short "For developers" line pointing there, to `evm-cli`, to `./core`
 and to the security notes.
@@ -599,6 +601,7 @@ a counterparty; it never relaxes a warning or changes what is signed.
 **5. A read-only mode: opt-in.** `prepare` can be turned off by an opt-in read-only mode for a person
 who only wants to look things up or fears a bad prepare. Server-side bounds (a maximum send, a
 recipient allowlist) are a possible later addition for a cautious operator, not part of this change.
+The optional signing mode has both, in its signing policy (see the reference).
 
 **6. Supported wallets and clients: a published matrix.** The tested matrix from section 7 is
 published, everything else is marked unsupported, and it is re-run on each release. The README

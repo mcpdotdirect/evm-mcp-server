@@ -57,7 +57,7 @@ const HOST_URL = `${formatHostForUrl(HOST)}:${PORT}`;
 prepareStartup("HTTP");
 
 const logError = (error: Error) => console.error(`MCP HTTP error: ${redactSecrets(String(error))}`);
-const mcpHandler = createMcpHandler(createServer, { onerror: logError, maxRequestBodySize: MAX_REQUEST_BODY_BYTES });
+const mcpHandler = createMcpHandler(() => createServer(), { onerror: logError, maxRequestBodySize: MAX_REQUEST_BODY_BYTES });
 const handleMcp = toNodeHandler(mcpHandler, { onerror: logError, maxRequestBodySize: MAX_REQUEST_BODY_BYTES });
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {

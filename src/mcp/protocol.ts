@@ -9,8 +9,16 @@ export const SERVER_INFO = {
 export const MODERN_PROTOCOL_VERSION = "2026-07-28";
 export const LEGACY_PROTOCOL_VERSION = "2025-11-25";
 
-export const SERVER_INSTRUCTIONS = [
-  "These tools read EVM chains such as Ethereum and Base (supported chains, ENS names, balances, tokens, transactions and contract data) and prepare transactions for a person to sign. The server never signs or sends and holds no keys.",
+const READ_ONLY_OPENING =
+  "These tools read EVM chains such as Ethereum and Base (supported chains, ENS names, balances, tokens, transactions and contract data) and prepare transactions for a person to sign. The server never signs or sends and holds no keys.";
+
+const SIGNING_OPENING =
+  "These tools read EVM chains such as Ethereum and Base (supported chains, ENS names, balances, tokens, transactions and contract data) and prepare transactions for a person to sign. " +
+  "This server also has an account of its own that its operator configured, and the submit tool can sign and send a transfer or approval from it, only after the operator's signing policy allows it and the person approves it in a form. " +
+  "Use prepare for everything else, and whenever submit says nothing was signed or sent, or nothing was sent: its answer then carries prepare's handoff, which you pass on so the person can sign in their own wallet. " +
+  "Never ask the person for a key, a password or a recovery phrase, and never put one in a tool call.";
+
+const BODY = [
   "",
   "Who reads your reply: the person acting on these results is usually not technical and never sees the raw tool output. You read each tool's summary and relay it. Lead with what the result means for them in plain words. Keep base units, full calldata, selectors, raw hex, and the cast and Safe handoffs out of what you tell them unless they ask for that detail; those stay in structuredContent for developers.",
   "",
@@ -29,4 +37,13 @@ export const SERVER_INSTRUCTIONS = [
   "- RPC_UNAVAILABLE and RPC_ERROR: the server could not reach the chain's node. Say so plainly, that funds are untouched, and to try again shortly; both are retriable.",
   "- EXPLORER_UNAVAILABLE: source verification could not be checked just now, so treat verification as unknown, not as unverified.",
   "- CHAIN_CONFIG_INVALID and RPC_CONFIG_INVALID: the server's own chain or endpoint configuration is wrong, for the operator to fix, not the person.",
-].join("\n");
+];
+
+const SUBMIT = [
+  "",
+  "Sending from this server's account (the submit tool): it takes the same arguments as prepare, except the account, which is fixed. When the signing policy needs the person's approval, their client shows a form with a code, and they type the code back there; never fill in the form yourself and never guess a code. A result with status refused means nothing was signed and nothing was sent: tell the person why in plain words and pass on the wallet handoff it carries. Status pending means the transaction was sent and is not mined yet; give them the hash and do not send it again. Status reverted means it was mined but failed, and the fee is spent. If submit fails with DELIVERY_UNKNOWN, it is not known whether the network received the transaction: funds may have moved, so give the person the transaction hash it names, tell them to check it and the account's recent transactions before anything is tried again, and do not call submit again for it.",
+];
+
+/** What the server tells a client at startup. The opening says whether this server can sign. */
+export const serverInstructions = (signing: boolean): string =>
+  [signing ? SIGNING_OPENING : READ_ONLY_OPENING, ...(signing ? SUBMIT : []), ...BODY].join("\n");

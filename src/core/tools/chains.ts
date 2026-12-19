@@ -4,6 +4,7 @@ import { getChain, listChains, type ChainEntry } from '../chains.js';
 import { EvmError } from '../errors.js';
 import { amount, DEFAULT_LIMIT, MAX_LIMIT, paginate, type Amount, type Meta, type ToolResult } from '../output.js';
 import { getEndpointLabels } from '../rpc.js';
+import { getSigningInfo, type SigningInfo } from '../signing-info.js';
 import { getPublicClient } from '../services/clients.js';
 import { defineTool, READ_ONLY } from '../tool.js';
 
@@ -37,7 +38,7 @@ interface BlockInfo {
 
 type ChainsData =
   | { chains: ChainEntry[]; total: number; limit: number; offset: number }
-  | { chain: ChainInfo; head: BlockInfo; gas: Gas }
+  | { chain: ChainInfo; head: BlockInfo; gas: Gas; signing?: SigningInfo }
   | { chain: ChainInfo; block: BlockInfo };
 
 interface Gas {
@@ -119,11 +120,13 @@ async function status(chain: Chain, endpoints: string[]): Promise<ToolResult<Cha
     ...(priority === undefined ? {} : { maxPriorityFeePerGas: amount(priority, 9) }),
     transferCost,
   };
+  const signing = getSigningInfo();
   return {
     summary: `${chain.name} (${chain.id}) is at block ${count(head.number)}, mined ${when(head.timestamp)}. `
       + `Gas price is ${gas.gasPrice.formatted} gwei, so 21,000 gas costs about ${transferCost.formatted} ${chain.nativeCurrency.symbol} before any L1 data fee. `
-      + `Endpoints: ${endpoints.join(', ')}.`,
-    data: { chain: chainInfo(chain), head, gas },
+      + `Endpoints: ${endpoints.join(', ')}.`
+      + (signing ? ` This server can sign as ${signing.address} (${signing.signer}, policy ${signing.policy}) with the submit tool.` : ''),
+    data: { chain: chainInfo(chain), head, gas, ...(signing ? { signing } : {}) },
     meta: blockMeta(chain, head, endpoints),
   };
 }
