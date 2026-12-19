@@ -195,6 +195,11 @@ function urlSecrets(url: string, label: string): Secret[] {
   ];
 }
 
+/** A mnemonic as BIP-39 reads it: NFKD, lowercase words, one space between them. */
+export function normalizeMnemonic(text: string): string {
+  return text.normalize('NFKD').trim().split(/\s+/).map(word => word.toLowerCase()).join(' ');
+}
+
 const derivedKeys = new Map<string, string | null>();
 
 /** The private key derived from EVM_MNEMONIC, cached, or null when it cannot be derived. */
@@ -203,7 +208,7 @@ function mnemonicKey(mnemonic: string, accountIndex: string | undefined): string
   if (!derivedKeys.has(cacheKey)) {
     let key: string | null = null;
     try {
-      const privateKey = mnemonicToAccount(mnemonic, { accountIndex: Number.parseInt(accountIndex || '0', 10) }).getHdKey().privateKey;
+      const privateKey = mnemonicToAccount(mnemonic, { accountIndex: Number.parseInt(accountIndex?.trim() || '0', 10) }).getHdKey().privateKey;
       if (privateKey) key = Buffer.from(privateKey).toString('hex');
     } catch {
       // An invalid mnemonic has no key to leak.
@@ -233,7 +238,7 @@ function secretsIn(env: NodeJS.ProcessEnv): Secret[] {
         // Any run of whitespace between the words still matches, including escaped forms.
         const words = secret.split(/\s+/).map(escapeRegExp);
         secrets.push({ pattern: new RegExp(words.join(MNEMONIC_SEPARATOR), 'gi'), replacement: '[redacted]' });
-        const derived = mnemonicKey(secret, env.EVM_ACCOUNT_INDEX);
+        const derived = mnemonicKey(normalizeMnemonic(secret), env.EVM_ACCOUNT_INDEX);
         if (derived) secrets.push(hexKeySecret(derived));
       } else if (name === 'EVM_PRIVATE_KEY') {
         secrets.push(hexKeySecret(secret));

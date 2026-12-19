@@ -31,7 +31,7 @@ This is the full reference for the EVM MCP server: an MCP server, a shell binary
 | `explain_tx` | Says what a transaction did: the outcome, token transfers and approvals, the fee, and why it reverted or that it is pending. |
 | `prepare` | Builds an unsigned transfer, approval or contract call, with its risks first in plain words, for a person to sign. |
 
-`inspect`, `balances` and `prepare` accept ENS names where they take an address; other tools need a 0x address. The server also ships three prompts (`analyze_wallet`, `diagnose_transaction`, `explore_contract`) and the `evm://networks` resource, which lists every supported network as JSON.
+ENS names work where a tool takes an account: `from`, a transfer's `to` and `owner` in `prepare` and `balances`, and `inspect`'s `target`. Contract, token and spender addresses, and a call's `to`, must be 0x addresses, as must every address in the other tools. The server also ships three prompts (`analyze_wallet`, `diagnose_transaction`, `explore_contract`) and the `evm://networks` resource, which lists every supported network as JSON.
 
 ### prepare
 
@@ -39,7 +39,7 @@ This is the full reference for the EVM MCP server: an MCP server, a shell binary
 
 An unlimited approval (`amount: "unlimited"`, or a `setApprovalForAll` that grants all) is refused unless the caller passes `confirmUnlimited: true`; without it, `prepare` returns a plain `INVALID_INPUT` error that says why and offers the exact amount instead. Other ways an allowance is granted, such as `increaseAllowance`, a Permit2 `approve`, a `multicall` wrapping one, or an offchain permit signed elsewhere, are flagged but not refused, since `prepare` cannot gate every path. This is the only valid request it refuses on risk grounds alone; its other refusals are for requests that cannot run as written, such as a call to an address with no code, a function whose selector does not match the verified ABI, or an argument too long to show in full. The default path is the exact amount, and the unlimited path takes a second, deliberate step.
 
-Coming from v2: its tools are replaced by the eight above, and the signing and transfer tools are gone. `EVM_MCP_ENABLE_SIGNING` and a configured key no longer do anything, and `prepare` builds the transaction for a person to sign instead.
+Coming from v2: its tools are replaced by the eight above, and the signing and transfer tools are gone. `EVM_MCP_ENABLE_SIGNING` no longer does anything, and a key in the environment is not used unless `EVM_SIGNER=env` is set as well. `prepare` builds the transaction for a person to sign instead.
 
 ## From a shell: evm-cli
 
@@ -106,6 +106,7 @@ Every setting is an optional environment variable. Tools default to Ethereum mai
 
 - `ETHERSCAN_API_KEY` lets `source` and `read` try Etherscan's V2 API first. Without it they still find verified contracts on Sourcify and Blockscout.
 - `MCP_HOST` (default `127.0.0.1`), `MCP_PORT` (default `3001`) and `MCP_ALLOWED_HOSTS` configure HTTP mode. All three accept loopback addresses only, and the server refuses to start otherwise.
+- `EVM_SIGNER` chooses which signer the server uses; unset (the default) means it only prepares transactions. `env` uses the key in `EVM_PRIVATE_KEY` (64 hex characters, with or without `0x`) or the BIP-39 mnemonic in `EVM_MNEMONIC` (12 to 24 English words, checksum checked). Set one of the two, not both. `EVM_ACCOUNT_INDEX` (default 0) applies to a mnemonic only and is the `N` in the path `m/44'/60'/N'/0/0`, as in 2.x, so index 1 is not the second account that a wallet such as MetaMask lists. The server checks the setting at startup, logs the account on stderr, and refuses to start, with the next step, when it cannot use it. No tool signs with it yet. Signing will exist over stdio only: HTTP mode ignores `EVM_SIGNER` and never uses a key. A key in the environment without `EVM_SIGNER=env` is not used, and over stdio the server says so at startup. Other backends (`keystore`, `remote`, `ledger`, `safe`, `session`, `adapter:<package>`) are planned and refused as not yet available.
 - `EVM_REVIEW_PAGE` is off by default; set it to `1` to let `prepare` return a loopback page where the person signs in a browser wallet. See The review page below.
 
 ## The review page
@@ -116,7 +117,7 @@ The page is served only to the local machine. The server binds loopback on a ran
 
 ## Security
 
-The server needs no key and does not send transactions, so leave `EVM_PRIVATE_KEY` and `EVM_MNEMONIC` unset. If they are set anyway, they are scrubbed from output along with configured RPC URLs and the Etherscan key, including the parts of a URL a node might echo back. Endpoints appear as labels such as `EVM_RPC_8453#1` or `public`.
+Unless you set `EVM_SIGNER`, the server needs no key and holds none, so leave `EVM_PRIVATE_KEY` and `EVM_MNEMONIC` unset. A key or mnemonic is used only when `EVM_SIGNER=env` asks for it, and it never goes through a tool call. Keys and mnemonics are scrubbed from output along with configured RPC URLs and the Etherscan key, including the parts of a URL a node might echo back. Endpoints appear as labels such as `EVM_RPC_8453#1` or `public`.
 
 Never expose HTTP mode publicly. It has no authentication, binds to loopback only, and rejects any request whose `Host` or `Origin` header is not allowed, which stops a web page in your browser from reaching it through DNS rebinding.
 

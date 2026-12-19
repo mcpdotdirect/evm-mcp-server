@@ -81,6 +81,47 @@ describe("packaged CLI", () => {
     expect(stderr).not.toContain("HiddenPass99");
   }, 30_000);
 
+  test("exits 1 with its next step and no secret when the signer cannot start", async () => {
+    const key = "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+    const child = Bun.spawn(["node", "bin/cli.js"], {
+      env: { PATH: process.env.PATH ?? "", EVM_SIGNER: "env", EVM_PRIVATE_KEY: key.slice(0, 40) },
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    expect(code).toBe(1);
+    expect(stdout).toBe("");
+    expect(stderr).toContain("Failed to start: EVM_PRIVATE_KEY is not a 32-byte hex key");
+    expect(stderr).toContain("Set it to 64 hex characters");
+    expect(stderr).not.toContain(key.slice(0, 20));
+  }, 30_000);
+
+  test("names the signing account at startup, and tells a v2 user with only a key how to turn signing on", async () => {
+    const key = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+    const startupLog = async (env: Record<string, string>) => {
+      const child = Bun.spawn(["node", "bin/cli.js"], { env: { PATH: process.env.PATH ?? "", ...env }, stdin: "pipe", stdout: "ignore", stderr: "pipe" });
+      const decoder = new TextDecoder();
+      const reader = child.stderr.getReader();
+      let logs = "";
+      while (!logs.includes("Supported chains")) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        logs += decoder.decode(value, { stream: true });
+      }
+      child.kill("SIGTERM");
+      await child.exited;
+      return logs;
+    };
+    const signing = await startupLog({ EVM_SIGNER: "env", EVM_PRIVATE_KEY: key });
+    expect(signing).toMatch(/Signer: env, account 0x[0-9a-fA-F]{40}/);
+    expect(signing).not.toContain(key.slice(2, 20));
+    const bare = await startupLog({ EVM_PRIVATE_KEY: key });
+    expect(bare).toContain("EVM_PRIVATE_KEY is set but EVM_SIGNER is not");
+    expect(bare).not.toContain("Signer: ");
+    expect(bare).not.toContain(key.slice(2, 20));
+  }, 30_000);
+
   for (const era of ["modern", "legacy"] as const) {
     test(`a stdio client on the ${era} protocol gets tools, resources and prompts`, async () => {
       const client = new Client(

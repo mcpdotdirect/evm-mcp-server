@@ -11,6 +11,27 @@ function firstExternalIPv4(): string | undefined {
   return undefined;
 }
 
+describe("HTTP server and signer settings", () => {
+  const key = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
+
+  // HTTP never signs, so EVM_SIGNER is ignored with a notice and a bad key cannot stop the server.
+  for (const [label, privateKey] of [["a valid key", key], ["a key that would be refused over stdio", "not a key"]] as const) {
+    test(`ignores EVM_SIGNER=env with ${label} and still serves`, async () => {
+      const server = await startHttpServer({ EVM_SIGNER: "env", EVM_PRIVATE_KEY: privateKey });
+      try {
+        expect(server.logs()).toContain("HTTP mode never signs");
+        expect(server.logs()).not.toContain("Signer: ");
+        expect(server.logs()).not.toContain("Failed to start");
+        expect(server.logs()).not.toContain(privateKey.slice(2, 20));
+        const health = await httpRequest({ port: server.port, address: "127.0.0.1", path: "/health" });
+        expect(health.status).toBe(200);
+      } finally {
+        await server.stop();
+      }
+    }, 30_000);
+  }
+});
+
 describe("HTTP server defaults", () => {
   let server: RunningServer;
 
