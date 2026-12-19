@@ -223,9 +223,32 @@ describe("signing at startup", () => {
     const { out, log } = lines();
     const config = configureSigning("stdio", { EVM_SIGNER: "env", EVM_PRIVATE_KEY: KEY }, log);
     expect(config.mode).toBe("signing");
-    expect(out).toHaveLength(1);
-    expect(out[0]).toBe(`Signer: env, account ${KEY_ADDRESS}`);
+    expect(out).toEqual([`Signer: env, account ${KEY_ADDRESS}`, "Signing policy: standard", expect.stringMatching(/^Spend ledger: .*[/\\]\.evm-mcp-server[/\\]ledger\.jsonl$/)]);
     expect(out.join("\n")).not.toContain(KEY.slice(2, 12));
+  });
+
+  test("a policy preset is logged by name, and the off preset adds its warning first", () => {
+    const strict = lines();
+    configureSigning("stdio", { EVM_SIGNER: "env", EVM_PRIVATE_KEY: KEY, EVM_SIGNING_POLICY: "strict" }, strict.log);
+    expect(strict.out.slice(0, 2)).toEqual([`Signer: env, account ${KEY_ADDRESS}`, "Signing policy: strict"]);
+    const off = lines();
+    configureSigning("stdio", { EVM_SIGNER: "env", EVM_PRIVATE_KEY: KEY, EVM_SIGNING_POLICY: "off" }, off.log);
+    expect(off.out).toHaveLength(4);
+    expect(off.out[0]).toContain("EVM_SIGNING_POLICY=off");
+    expect(off.out[0]).toContain("throwaway key");
+    expect(off.out[2]).toBe("Signing policy: off");
+  });
+
+  test("the ledger location is logged, so a person can find the file the tools never name", () => {
+    const { out, log } = lines();
+    configureSigning("stdio", { EVM_SIGNER: "env", EVM_PRIVATE_KEY: KEY, EVM_SIGNING_LEDGER: "/var/lib/evm/ledger.jsonl" }, log);
+    expect(out).toContain("Spend ledger: /var/lib/evm/ledger.jsonl");
+  });
+
+  test("turning confirmation off shows in the policy line", () => {
+    const { out, log } = lines();
+    configureSigning("stdio", { EVM_SIGNER: "env", EVM_PRIVATE_KEY: KEY, EVM_SIGNING_CONFIRM: "never" }, log);
+    expect(out[1]).toBe("Signing policy: standard, confirmation off");
   });
 
   test("stdio without a signer logs nothing, and a bare key logs the one-line notice", () => {
@@ -256,5 +279,75 @@ describe("signing at startup", () => {
 
   test("a refused configuration throws so startup can stop", () => {
     expect(() => configureSigning("stdio", { EVM_SIGNER: "env" }, () => {})).toThrow(EvmError);
+  });
+
+  test("a refused policy throws too, without echoing what was set", () => {
+    const env = { EVM_SIGNER: "env", EVM_PRIVATE_KEY: KEY };
+    for (const bad of [{ EVM_SIGNING_POLICY: "lenient" }, { EVM_SIGNING_CAPS: "ETH:five" }, { EVM_SIGNING_CONFIRM: "maybe" }]) {
+      const error = (() => {
+        try {
+          configureSigning("stdio", { ...env, ...bad }, () => {});
+        } catch (caught) {
+          return caught as EvmError;
+        }
+        throw new Error("startup was not refused");
+      })();
+      expect(error).toBeInstanceOf(EvmError);
+      expect(error.code).toBe("SIGNER_CONFIG_INVALID");
+      expect(error.message).not.toContain("lenient");
+      expect(error.message).not.toContain("five");
+    }
+  });
+});
+
+describe("the signing policy", () => {
+  const env = { EVM_SIGNER: "env", EVM_PRIVATE_KEY: KEY };
+
+  test("a configured signer gets the standard policy and the default ledger", () => {
+    const config = loadSignerConfig(env);
+    if (config.mode !== "signing") throw new Error("expected signing");
+    expect(config.policy.mode).toBe("standard");
+    expect(config.policy.confirm).toBe("always");
+    expect(config.ledgerPath).toMatch(/\.evm-mcp-server\/ledger\.jsonl$/);
+    expect(config.notices).toEqual([]);
+  });
+
+  test("EVM_SIGNING_POLICY, the caps and the ledger path reach the signing config", () => {
+    const config = loadSignerConfig({ ...env, EVM_SIGNING_POLICY: "strict", EVM_SIGNING_CAPS: "ETH:0.05/0.2", EVM_SIGNING_LEDGER: "/var/lib/evm/ledger.jsonl" });
+    if (config.mode !== "signing") throw new Error("expected signing");
+    expect(config.policy.mode).toBe("strict");
+    expect(Object.keys(config.policy.caps)).toEqual(["ETH"]);
+    expect(config.ledgerPath).toBe("/var/lib/evm/ledger.jsonl");
+  });
+
+  test("a policy file is read through the given reader", () => {
+    const reads: string[] = [];
+    const config = loadSignerConfig({ ...env, EVM_SIGNING_POLICY: "/etc/evm/policy.json" }, (path) => {
+      reads.push(path);
+      return JSON.stringify({ extends: "strict", confirm: "always" });
+    });
+    if (config.mode !== "signing") throw new Error("expected signing");
+    expect(reads).toEqual(["/etc/evm/policy.json"]);
+    expect(config.policy.mode).toBe("strict");
+  });
+
+  test("the off policy puts its warning in the notices", () => {
+    const config = loadSignerConfig({ ...env, EVM_SIGNING_POLICY: "off" });
+    expect(config.notices).toHaveLength(1);
+    expect(config.notices[0]).toContain("throwaway key");
+  });
+
+  test("nothing about the policy is read when no signer is set, so a bad policy cannot stop a server that does not sign", () => {
+    const config = loadSignerConfig({ EVM_SIGNING_POLICY: "lenient", EVM_SIGNING_CAPS: "!!", EVM_SIGNING_LEDGER: "relative" }, () => {
+      throw new Error("must not read a policy file");
+    });
+    expect(config).toEqual({ mode: "prepare-only", notices: [] });
+  });
+
+  test("HTTP ignores the policy settings entirely", () => {
+    const logged: string[] = [];
+    const config = configureSigning("HTTP", { EVM_SIGNING_POLICY: "lenient" }, (line) => logged.push(line));
+    expect(config).toEqual({ mode: "prepare-only", notices: [] });
+    expect(logged).toEqual([]);
   });
 });
