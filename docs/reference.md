@@ -120,9 +120,56 @@ Every setting is an optional environment variable. Tools default to Ethereum mai
 
 - `ETHERSCAN_API_KEY` lets `source` and `read` try Etherscan's V2 API first. Without it they still find verified contracts on Sourcify and Blockscout.
 - `MCP_HOST` (default `127.0.0.1`), `MCP_PORT` (default `3001`) and `MCP_ALLOWED_HOSTS` configure HTTP mode. All three accept loopback addresses only, and the server refuses to start otherwise.
-- `EVM_SIGNER` chooses which signer the server uses; unset (the default) means it only prepares transactions. `env` uses the key in `EVM_PRIVATE_KEY` (64 hex characters, with or without `0x`) or the BIP-39 mnemonic in `EVM_MNEMONIC` (12 to 24 English words, checksum checked). Set one of the two, not both. `EVM_ACCOUNT_INDEX` (default 0) applies to a mnemonic only and is the `N` in the path `m/44'/60'/N'/0/0`, as in 2.x, so index 1 is not the second account that a wallet such as MetaMask lists. The server checks the setting at startup, logs the account on stderr, and refuses to start, with the next step, when it cannot use it. Over stdio the `submit` tool signs with it. HTTP mode ignores `EVM_SIGNER` and never uses a key. A key in the environment without `EVM_SIGNER=env` is not used, and over stdio the server says so at startup. Other backends (`keystore`, `remote`, `ledger`, `safe`, `session`, `adapter:<package>`) are planned and refused as not yet available.
+- `EVM_SIGNER` chooses which signer the server uses; unset (the default) means it only prepares transactions. `env` uses the key in `EVM_PRIVATE_KEY` (64 hex characters, with or without `0x`) or the BIP-39 mnemonic in `EVM_MNEMONIC` (12 to 24 English words, checksum checked). Set one of the two, not both. `EVM_ACCOUNT_INDEX` (default 0) applies to a mnemonic only and is the `N` in the path `m/44'/60'/N'/0/0`, as in 2.x, so index 1 is not the second account that a wallet such as MetaMask lists. The server checks the setting at startup, logs the account on stderr, and refuses to start, with the next step, when it cannot use it. Over stdio the `submit` tool signs with it. HTTP mode ignores `EVM_SIGNER` and never uses a key. A key in the environment without `EVM_SIGNER=env` is not used, and over stdio the server says so at startup. `remote` leaves the key in a Web3Signer or Clef you run; see Remote signers below. Other backends (`keystore`, `ledger`, `safe`, `session`, `adapter:<package>`) are planned and refused as not yet available.
 - `EVM_SIGNING_POLICY`, `EVM_SIGNING_CAPS`, `EVM_SIGNING_CONFIRM` and `EVM_SIGNING_LEDGER` set the limits on what a configured signer may send and where the spend ledger lives. They are read only when `EVM_SIGNER` is set. See Signing policy below.
 - `EVM_REVIEW_PAGE` is off by default; set it to `1` to let `prepare` return a loopback page where the person signs in a browser wallet. See The review page below.
+
+## Remote signers
+
+`EVM_SIGNER=remote` leaves the key in a signing service you run, Web3Signer or Clef, and the server asks it to sign each transaction. This keeps the key out of the server, not its use: anything that can reach the service can ask it to sign. Keep the service reachable only from where the server runs, and use the service's own controls (a Clef rules file, or a proxy in front of Web3Signer) for limits that hold even if the server is compromised.
+
+It needs three settings, and the server refuses to start, with the next step, when one is missing or wrong:
+
+- `EVM_SIGNER_URL`: the URL the service answers JSON-RPC on, such as `http://127.0.0.1:9000` for Web3Signer or `http://127.0.0.1:8550` for Clef. It must be `https://`, or `http://` for a service on this machine (`127.0.0.1`, `localhost`, `[::1]`), so a service on another host always needs TLS. Clef serves plain HTTP only, so it needs a TLS proxy in front of it there. For a certificate from your own authority, point `NODE_EXTRA_CA_CERTS` at it. The URL is treated as a secret, never printed and scrubbed from errors.
+- `EVM_SIGNER_ADDRESS`: the account the service signs for. It is always given, never read from the service.
+- `EVM_SIGNER_PROTOCOL`: `web3signer` or `clef`. Nothing is guessed.
+
+The only authentication the server sends is HTTP basic auth, from a user and password in the URL (`https://user:password@host`), for a proxy that asks for it. The URL then sits in the client config like any other secret. For client certificates or tokens, run a proxy on this machine that adds them.
+
+| | Web3Signer | Clef |
+| --- | --- | --- |
+| Startup check | `eth_sign` | `account_signData` with `text/plain` |
+| Each send | `eth_signTransaction` | `account_signTransaction` |
+
+At startup the server asks the service to sign a fresh random message, which it checks as a personal message (EIP-191), and refuses to start unless the signature recovers to `EVM_SIGNER_ADDRESS`. It waits 30 seconds for that answer and two minutes for each transaction; neither can be changed. A server that fails the check does not start, so none of its tools are available until the service answers.
+
+On the service side, each service signs for the one chain it was started with, so run one per chain you send on, with a server pointed at each. The startup check does not test the chain, so a server pointed at the wrong one finds out on its first send. A send on another chain fails with `SIGNER_ERROR` and nothing is sent: the service refuses it, or the transaction check below catches the other chain id.
+
+- **Web3Signer** runs in `eth1` mode with a key for the account (for example `--key-store-path` holding its key config) and `--chain-id` set to the chain you send on. It accepts requests only for the host names in `--http-host-allowlist`, so add the host in `EVM_SIGNER_URL` when it is not `localhost`.
+- **Clef** runs with `--http` (plus `--http.addr` and `--http.vhosts` when the server is not on the same machine), `--chainid` set to the chain you send on, and the account in its keystore. It asks a person to approve every request unless a rules file approves it, and an unanswered startup check stops the server from starting. To have it answer without a person at its prompt, store the account's password in Clef and give it a rules file that approves the startup message (`ApproveSignData`) and the transactions you allow (`ApproveTx`; [Clef's rules documentation](https://geth.ethereum.org/docs/tools/clef/rules) shows how to check a transaction's fields). Clef still asks for its master seed password each time it starts:
+
+  ```bash
+  clef init                                          # once: the master seed that protects stored passwords
+  clef setpw <address>                               # the account's keystore password
+  clef attest $(shasum -a 256 rules.js | cut -d' ' -f1)  # after every change to rules.js
+  clef --keystore <dir> --chainid <id> --http --rules rules.js
+  ```
+
+  The startup message is `evm-mcp-server signer check` followed by 32 random hex characters. Clef's rules see it with the signed-message prefix in front. This rule approves that message and nothing else:
+
+  ```js
+  function ApproveSignData(req) {
+    var check = /^\x19Ethereum Signed Message:\n60evm-mcp-server signer check [0-9a-f]{32}$/;
+    if (req.messages.length == 1 && check.test(req.messages[0].value)) return "Approve";
+    return "Reject";
+  }
+  ```
+
+  A rule that approves any message lets anything that reaches Clef get any text signed by the account. Have each rule return `"Reject"` for what it does not approve: a request no rule answers waits for a person at Clef's prompt until the server gives up. Clef 1.17.3 is the last release bundled with geth; Clef now lives in `ethereum/clef`, which has no releases yet.
+
+Each signed transaction is checked against the one the server asked for (signer, type, chain, nonce, recipient, amount, data, gas and fees) before it is sent. When the service cannot be reached, refuses, takes too long, or returns something that does not match, `submit` fails with `SIGNER_ERROR`, nothing is sent, and the spend reservation is returned. If a person approves in Clef after the server gave up, the signature exists but the server never sends it; check the service's log after a timeout.
+
+Both adapters have been run against a live Web3Signer 26.12.0 and Clef 1.17.3 on local chains: the startup check, native transfers, ERC-20 approvals and transfers, both EIP-1559 and legacy (`gasPrice`) transactions, a service that returns a different transaction, and basic auth through a TLS proxy; Web3Signer was also run behind `https://` with a private certificate authority.
 
 ## Signing policy
 
@@ -152,7 +199,7 @@ The page is served only to the local machine. The server binds loopback on a ran
 
 Unless you set `EVM_SIGNER`, the server needs no key and holds none, so leave `EVM_PRIVATE_KEY` and `EVM_MNEMONIC` unset. A key or mnemonic is used only when `EVM_SIGNER=env` asks for it, and it never goes through a tool call. Keys and mnemonics are scrubbed from output along with configured RPC URLs and the Etherscan key, including the parts of a URL a node might echo back. Endpoints appear as labels such as `EVM_RPC_8453#1` or `public`.
 
-With `EVM_SIGNER` set, plan for an assistant that hidden instructions have steered. The policy bounds what it can send: its caps per transaction and per 24 hours, and the recipient and spender lists when you set them (`strict` refuses a send with no recipient list and an approval with no spender list). The confirmation form adds a person only when the client shows it to one. The policy file, the ledger and the MCP client config are protected only by file permissions, so an agent that can write files as your user can loosen the policy, turn confirmation off, or delete the ledger and reset the 24-hour window. An agent that can run commands as your user can also read the key the server uses and sign with it directly, outside every cap. Run such an agent in a sandbox or under another account.
+With `EVM_SIGNER` set, plan for an assistant that hidden instructions have steered. The policy bounds what it can send: its caps per transaction and per 24 hours, and the recipient and spender lists when you set them (`strict` refuses a send with no recipient list and an approval with no spender list). The confirmation form adds a person only when the client shows it to one. The policy file, the ledger and the MCP client config are protected only by file permissions, so an agent that can write files as your user can loosen the policy, turn confirmation off, or delete the ledger and reset the 24-hour window. An agent that can run commands as your user can also read the key the server uses and sign with it directly, outside every cap; with a remote signer it can ask the service instead, so only the service's own limits hold. Run such an agent in a sandbox or under another account.
 
 Never expose HTTP mode publicly. It has no authentication, binds to loopback only, and rejects any request whose `Host` or `Origin` header is not allowed, which stops a web page in your browser from reaching it through DNS rebinding.
 

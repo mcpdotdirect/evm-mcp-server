@@ -5,6 +5,7 @@ import { normalizeMnemonic } from "../core/rpc.js";
 import { invalid } from "./invalid.js";
 import type { Policy } from "./policy.js";
 import { ledgerPath, loadPolicy } from "./policy-config.js";
+import { parseSignerAddress, parseSignerProtocol, parseSignerUrl, remoteSigner } from "./remote.js";
 
 /**
  * Something that can sign a transaction for one account. The account is fixed when the server
@@ -18,9 +19,11 @@ export interface Signer {
   signTransaction(transaction: TransactionSerializable): Promise<Hex>;
   /** Where the key lives, in a few plain words, for `chains` and the confirmation form. */
   describe(): string;
+  /** Proves at startup that the signer can sign for `address()`. Only a signer outside this process needs it. */
+  verify?(): Promise<void>;
 }
 
-export type SignerBackend = "env";
+export type SignerBackend = "env" | "remote";
 
 /**
  * What EVM_SIGNER and the rest of the environment add up to. `notices` go to stderr at startup.
@@ -35,7 +38,7 @@ export type SignerConfig =
  * such thing". Only these exact names are ever echoed back: an unknown EVM_SIGNER value could be a
  * secret pasted into the wrong variable.
  */
-const PLANNED = ["keystore", "remote", "ledger", "safe", "session"];
+const PLANNED = ["keystore", "ledger", "safe", "session"];
 
 const BIP39_WORD_COUNTS = [12, 15, 18, 21, 24];
 
@@ -130,16 +133,20 @@ export function loadSignerConfig(env: NodeJS.ProcessEnv = process.env, readFile?
         : [`${set.join(" and ")} ${set.length === 1 ? "is" : "are"} set but EVM_SIGNER is not, so this server only prepares transactions and cannot sign. To let it sign, set EVM_SIGNER=env.`];
     return { mode: "prepare-only", notices };
   }
-  if (name === "env") {
-    const signer = envSigner(env);
+  if (name === "env" || name === "remote") {
+    const signer = name === "env" ? envSigner(env) : remoteSigner({
+      url: parseSignerUrl(env.EVM_SIGNER_URL),
+      address: parseSignerAddress(env.EVM_SIGNER_ADDRESS),
+      protocol: parseSignerProtocol(env.EVM_SIGNER_PROTOCOL),
+    });
     const policy = loadPolicy(env, readFile);
     return { mode: "signing", signer, policy, ledgerPath: ledgerPath(env), notices: policy.notice ? [policy.notice] : [] };
   }
   if (PLANNED.includes(name)) {
-    throw invalid(`EVM_SIGNER=${name} is not available in this release`, "Remove EVM_SIGNER to keep preparing transactions only, or set EVM_SIGNER=env to sign with a key from the environment");
+    throw invalid(`EVM_SIGNER=${name} is not available in this release`, "Remove EVM_SIGNER to keep preparing transactions only, or set EVM_SIGNER to env (a key in the environment) or remote (a Web3Signer or Clef)");
   }
   if (name.startsWith("adapter:")) {
-    throw invalid("Adapter signers are not available in this release", "Remove EVM_SIGNER to keep preparing transactions only, or set EVM_SIGNER=env to sign with a key from the environment");
+    throw invalid("Adapter signers are not available in this release", "Remove EVM_SIGNER to keep preparing transactions only, or set EVM_SIGNER to env (a key in the environment) or remote (a Web3Signer or Clef)");
   }
-  throw invalid("EVM_SIGNER is not a signer this server knows", "Remove EVM_SIGNER to keep preparing transactions only, or set EVM_SIGNER=env to sign with a key from the environment");
+  throw invalid("EVM_SIGNER is not a signer this server knows", "Remove EVM_SIGNER to keep preparing transactions only, or set EVM_SIGNER to env (a key in the environment) or remote (a Web3Signer or Clef)");
 }

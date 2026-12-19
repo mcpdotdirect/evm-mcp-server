@@ -76,6 +76,7 @@ interface Options {
   answer?: Answer;
   send?: Omit<FakeSend, "raw">;
   balance?: bigint;
+  legacy?: boolean;
 }
 
 let dir: string;
@@ -102,6 +103,7 @@ async function setup(options: Options = {}) {
     fees,
     nonce: 7,
     send,
+    legacy: options.legacy,
   });
   const config: Extract<SignerConfig, { mode: "signing" }> = {
     mode: "signing",
@@ -408,6 +410,17 @@ describe("submit and the fee", () => {
     expect(data?.reason).toContain("its fee has risen above what they were shown");
     expect(raw).toHaveLength(0);
     expect(await ledger.used(NATIVE_KEY)).toBe(0n);
+  });
+
+  test("a chain from before EIP-1559 gets a legacy transaction priced by gasPrice", async () => {
+    const { call, raw } = await setup({ legacy: true });
+    const { data } = await call(transfer());
+    expect(data).toMatchObject({ status: "sent" });
+    expect(raw).toHaveLength(1);
+    const sent = parseTransaction(raw[0]!);
+    expect(sent).toMatchObject({ type: "legacy", chainId: 8453, to: TO, value: ETH / 10n, nonce: 7 });
+    expect(sent.gasPrice).toBeGreaterThan(0n);
+    expect(await recoverTransactionAddress({ serializedTransaction: raw[0]! as never })).toBe(ANVIL_ADDRESS);
   });
 
   test("a fee estimate that is more than twice the node's is refused by the policy", async () => {

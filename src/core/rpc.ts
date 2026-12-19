@@ -232,6 +232,8 @@ function secretsIn(env: NodeJS.ProcessEnv): Secret[] {
       value.split(',').forEach((url, index) => {
         if (url.trim()) secrets.push(...urlSecrets(url.trim(), `${name}#${index + 1}`));
       });
+    } else if (name === 'EVM_SIGNER_URL') {
+      if (value.trim()) secrets.push(...urlSecrets(value.trim(), 'EVM_SIGNER_URL'));
     } else if (SECRET_ENV.includes(name) && value.trim().length >= 8) {
       const secret = value.trim();
       if (name === 'EVM_MNEMONIC') {

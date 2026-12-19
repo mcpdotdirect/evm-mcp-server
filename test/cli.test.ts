@@ -97,6 +97,30 @@ describe("packaged CLI", () => {
     expect(stderr).not.toContain(key.slice(0, 20));
   }, 30_000);
 
+  test("exits 1 before serving when the remote signer fails its startup check, and never prints the signer's URL", async () => {
+    // Nothing listens on port 9 of this machine, so the check cannot reach a signing service.
+    const url = "http://127.0.0.1:9/rpc?token=SignerToken42";
+    const child = Bun.spawn(["node", "bin/cli.js"], {
+      env: {
+        PATH: process.env.PATH ?? "",
+        EVM_SIGNER: "remote",
+        EVM_SIGNER_URL: url,
+        EVM_SIGNER_ADDRESS: "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+        EVM_SIGNER_PROTOCOL: "web3signer",
+      },
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+    expect(code).toBe(1);
+    expect(stdout).toBe("");
+    expect(stderr).toContain("Checking that the signing service signs for 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC");
+    expect(stderr).toContain("Failed to start: The signing service could not be reached");
+    expect(stderr).not.toContain("SignerToken42");
+    expect(stderr).not.toContain("127.0.0.1:9");
+  }, 30_000);
+
   test("exits 1 with its next step when the signing policy cannot be used, and names nothing that was set", async () => {
     const key = "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
     const child = Bun.spawn(["node", "bin/cli.js"], {
