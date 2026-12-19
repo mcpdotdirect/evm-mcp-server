@@ -52,8 +52,8 @@ describe("standard policy", () => {
     const verdict = allowed(check(capped(), proposal()));
     expect(verdict.confirm).toBe(true);
     expect(verdict.notes).toEqual([]);
-    // The value and the maximum fee are both native spend, so they are debited together.
-    expect(verdict.debits).toEqual([{ key: "ETH", amount: ether("0.011"), cap: cap("0.05", "0.2") }]);
+    // The value and the maximum fee are both native spend, so they are debited together, under one per-chain window.
+    expect(verdict.debits).toEqual([{ key: "1:native", amount: ether("0.011"), cap: cap("0.05", "0.2"), label: "ETH", legacyKey: "ETH" }]);
   });
 
   test("refuses an asset with no cap, even the native currency that only pays the fee", () => {
@@ -82,7 +82,7 @@ describe("standard policy", () => {
     expect(verdict.next).toContain(`1:${TOKEN}`);
     const permitted = capped({ caps: { ETH: cap("0.05", "0.2"), [`1:${TOKEN}`]: cap("5", "10") } });
     expect(allowed(check(permitted, proposal({ movements: [{ asset: UNLISTED, amount: 10n ** 18n, kind: "send" }] }))).debits.map((d) => d.key))
-      .toEqual([`1:${TOKEN}`, "ETH"]);
+      .toEqual([`1:${TOKEN}`, "1:native"]);
   });
 
   test("the address cap is used before the symbol cap when both exist", () => {
@@ -92,12 +92,14 @@ describe("standard policy", () => {
     expect(verdict.reason).toContain("10");
   });
 
-  test("scales every asset to the same precision so symbol caps add up across chains", () => {
+  test("scales every asset to the same precision, whatever its own decimals", () => {
+    const usdcKey = USDC.keys[0]!;
     const verdict = allowed(check(capped(), proposal({ movements: [{ asset: USDC, amount: 25_500_000n, kind: "send" }] })));
-    expect(verdict.debits.find((d) => d.key === "USDC")).toEqual({ key: "USDC", amount: ether("25.5"), cap: cap("100", "500") });
-    const eighteen: Asset = { keys: ["USDC"], label: "USDC", decimals: 18 };
-    const bsc = allowed(check(capped(), proposal({ movements: [{ asset: eighteen, amount: 25n * 10n ** 18n, kind: "send" }] })));
-    expect(bsc.debits.find((d) => d.key === "USDC")?.amount).toBe(ether("25"));
+    expect(verdict.debits.find((d) => d.key === usdcKey)).toEqual({ key: usdcKey, amount: ether("25.5"), cap: cap("100", "500"), label: "USDC", legacyKey: "USDC" });
+    const token: Asset = { keys: [`1:${TOKEN}`], label: "MEME", decimals: 18 };
+    const withToken = capped({ caps: { ETH: cap("0.05", "0.2"), [`1:${TOKEN}`]: cap("100", "500") } });
+    const wide = allowed(check(withToken, proposal({ movements: [{ asset: token, amount: 25n * 10n ** 18n, kind: "send" }] })));
+    expect(wide.debits.find((d) => d.key === `1:${TOKEN}`)?.amount).toBe(ether("25"));
   });
 
   test("refuses a token with more than 18 decimals, which cannot be capped exactly", () => {
@@ -126,9 +128,9 @@ describe("standard policy", () => {
     const approve = (amount: bigint) => proposal({ recipients: [], spenders: [ROUTER], movements: [{ asset: USDC, amount, kind: "approval" }] });
     expect(refused(check(capped(), approve(150_000_000n))).reason).toContain("USDC");
     const ok = allowed(check(capped(), approve(60_000_000n)));
-    expect(ok.debits.find((d) => d.key === "USDC")?.amount).toBe(ether("60"));
+    expect(ok.debits.find((d) => d.key === USDC.keys[0])?.amount).toBe(ether("60"));
     const revoke = allowed(check(capped({ caps: { ETH: cap("0.05", "0.2") } }), approve(0n)));
-    expect(revoke.debits.map((d) => d.key)).toEqual(["ETH"]);
+    expect(revoke.debits.map((d) => d.key)).toEqual(["1:native"]);
   });
 
   test("refuses a maximum fee over twice the estimate, allows exactly twice, and refuses a zero estimate", () => {

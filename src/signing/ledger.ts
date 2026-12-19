@@ -92,6 +92,10 @@ const label = (key: string): string => {
   return match ? `${match[1]}:${match[2]!.slice(0, 6)}…${match[2]!.slice(-4)}` : key;
 };
 
+/** An asset's spend across its canonical window and any legacy keys it used to be written under. */
+const sumAcross = (sums: Map<string, bigint>, key: string, legacy: readonly string[]): bigint =>
+  legacy.reduce((total, alias) => total + (sums.get(alias) ?? 0n), sums.get(key) ?? 0n);
+
 function parseLock(text: string): { pid: number; token: string; expires: number } | undefined {
   try {
     const value = JSON.parse(text) as Record<string, unknown>;
@@ -261,11 +265,11 @@ export function createLedger(options: LedgerOptions): Ledger {
     }
   }
 
-  function windowRefusal(key: string, limit: bigint, spent: bigint, wanted: bigint): Reservation {
+  function windowRefusal(name: string, limit: bigint, spent: bigint, wanted: bigint): Reservation {
     return {
       ok: false,
       kind: "window",
-      reason: `The ${label(key)} limit is ${formatScaled(limit)} per 24 hours, and ${formatScaled(spent)} is already spent, so ${formatScaled(wanted)} more does not fit`,
+      reason: `The ${name} limit is ${formatScaled(limit)} per 24 hours, and ${formatScaled(spent)} is already spent, so ${formatScaled(wanted)} more does not fit`,
       next: "Wait until some of it leaves the 24-hour window, send less, or send it from your own wallet with prepare",
     };
   }
@@ -278,23 +282,28 @@ export function createLedger(options: LedgerOptions): Ledger {
         if (amount < 0n || amount.toString().length > 60) throw new RangeError("The ledger was given an amount it cannot store");
         if (key.length === 0 || key.length > 80) throw new RangeError("The ledger was given a key it cannot store");
       }
-      // All of one asset's debits count together against its tightest cap.
-      const wanted = new Map<string, { amount: bigint; limit: bigint }>();
+      // All of one asset's debits count together against its tightest cap. A debit's label names the
+      // asset for a refusal; its legacy key, when set, is a symbol key the asset's spend may still sit
+      // under: a symbol cap writes an address key now, but older entries used the symbol. We count those
+      // older entries too, so an upgrade neither drops today's spend nor double-counts it.
+      const wanted = new Map<string, { amount: bigint; limit: bigint; name: string; legacy: string[] }>();
       for (const debit of debits) {
+        const alias = debit.legacyKey && debit.legacyKey !== debit.key ? debit.legacyKey : undefined;
         const entry = wanted.get(debit.key);
         if (entry) {
           entry.amount += debit.amount;
           if (debit.cap.per24h < entry.limit) entry.limit = debit.cap.per24h;
+          if (alias && !entry.legacy.includes(alias)) entry.legacy.push(alias);
         } else {
-          wanted.set(debit.key, { amount: debit.amount, limit: debit.cap.per24h });
+          wanted.set(debit.key, { amount: debit.amount, limit: debit.cap.per24h, name: debit.label ?? label(debit.key), legacy: alias ? [alias] : [] });
         }
       }
       return locked<Reservation>(
         async () => {
           const spent = windowSums(readEntries(), now());
-          for (const [key, { amount, limit }] of wanted) {
-            const already = spent.get(key) ?? 0n;
-            if (already + amount > limit) return windowRefusal(key, limit, already, amount);
+          for (const [key, { amount, limit, name, legacy }] of wanted) {
+            const already = sumAcross(spent, key, legacy);
+            if (already + amount > limit) return windowRefusal(name, limit, already, amount);
           }
           await options.afterCheck?.();
           const id = randomUUID();
@@ -302,11 +311,11 @@ export function createLedger(options: LedgerOptions): Ledger {
           append([...wanted].map(([key, { amount }]) => line({ t: "debit", id, ts, key, amount: amount.toString() })).join(""));
           // If a second server held the lock too, its debit and ours can add up to more than the cap. Whoever sees it undoes their own.
           const after = windowSums(readEntries(), now());
-          for (const [key, { amount, limit }] of wanted) {
-            const total = after.get(key) ?? 0n;
+          for (const [key, { amount, limit, name, legacy }] of wanted) {
+            const total = sumAcross(after, key, legacy);
             if (total > limit) {
               append(line({ t: "refund", id, ts: now() }));
-              return windowRefusal(key, limit, total - amount, amount);
+              return windowRefusal(name, limit, total - amount, amount);
             }
           }
           return { ok: true, id };

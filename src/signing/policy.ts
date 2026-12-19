@@ -85,9 +85,19 @@ export interface Proposal {
 
 /** What a send takes from one asset's window, ready for `ledger.reserve`. */
 export interface Debit {
+  /** The asset's window in the ledger: one identity per asset per chain, whichever cap key matched. */
   key: string;
   amount: bigint;
   cap: Cap;
+  /** The symbol, for the 24-hour refusal sentence, since the window key is an address or a native marker. */
+  label?: string;
+  /**
+   * The symbol key this asset's spend used to count under, when that differs from the window key: before
+   * this, a symbol cap wrote the symbol itself, so older entries still sit there. The ledger counts those
+   * too, so an upgrade neither drops today's spend nor double-counts it. Absent for a token only ever keyed
+   * by its address, whose window key has not changed. Taken from the cap keys, not the display label.
+   */
+  legacyKey?: string;
 }
 
 export type Verdict =
@@ -113,6 +123,16 @@ export function formatScaled(amount: bigint): string {
 
 const short = (address: string): string => `${address.slice(0, 6)}…${address.slice(-4)}`;
 const isAddressKey = (key: string): boolean => /^\d+:0x/.test(key);
+
+/**
+ * The one window an asset's spend counts against, whichever cap key matched: a token by its
+ * lowercased `<chainId>:<address>` key, the native currency by a per-chain marker. So a token capped
+ * by symbol on one server and by address on another, sharing one ledger, still share one window, and
+ * the same symbol on another chain is a separate window. Only the native currency is given no address
+ * key; every token carries one, so the marker stands in for native alone and never folds one asset's
+ * cap into another. The address is lowercased so a checksummed key still lands on the same window.
+ */
+const windowKey = (chainId: number, asset: Asset): string => asset.keys.find(isAddressKey)?.toLowerCase() ?? `${chainId}:native`;
 
 function refuse(reason: string, next: string): Verdict {
   return { ok: false, reason, next };
@@ -180,9 +200,11 @@ export function check(policy: Policy, proposal: Proposal): Verdict {
     if (amount === 0n) return undefined;
     if (!Number.isInteger(asset.decimals) || asset.decimals < 0) return refuse(`${asset.label} has an unusual number of decimals, so it cannot be capped`, "Send it from your own wallet with prepare");
     if (asset.decimals > SCALE) return refuse(`${asset.label} has more than ${SCALE} decimals, so it cannot be capped`, "Send it from your own wallet with prepare");
-    const key = asset.keys.find((candidate) => Object.hasOwn(policy.caps, candidate));
-    if (key === undefined) return refuse(`There is no cap for ${asset.label}`, capAdvice(asset));
-    const entry = spend.get(key) ?? { asset, cap: policy.caps[key]!, amount: 0n };
+    const capKey = asset.keys.find((candidate) => Object.hasOwn(policy.caps, candidate));
+    if (capKey === undefined) return refuse(`There is no cap for ${asset.label}`, capAdvice(asset));
+    // The cap comes from the key that matched; the window is keyed by the asset's one canonical identity.
+    const key = windowKey(proposal.chainId, asset);
+    const entry = spend.get(key) ?? { asset, cap: policy.caps[capKey]!, amount: 0n };
     entry.amount += toScaled(amount, asset.decimals);
     spend.set(key, entry);
     return undefined;
@@ -202,7 +224,10 @@ export function check(policy: Policy, proposal: Proposal): Verdict {
         "Send a smaller amount, raise the limit in your policy, or send it from your own wallet with prepare",
       );
     }
-    debits.push({ key, amount, cap });
+    // The window key is now an address or a native marker; the symbol key, when the asset has one, is the
+    // key older entries still sit under, so the ledger can count them without dropping or doubling spend.
+    const legacyKey = asset.keys.find((candidate) => !isAddressKey(candidate));
+    debits.push({ key, amount, cap, label: asset.label, legacyKey });
   }
 
   const confirm = strict || policy.confirm === "always";
