@@ -3,9 +3,9 @@
  * confirmation form, the spend ledger, and what it reports when the network does not answer.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { InMemoryTransport, McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import { decodeFunctionData, erc20Abi, HttpRequestError, keccak256, parseEther, parseTransaction, recoverTransactionAddress, RpcRequestError, type Hex } from "viem";
@@ -20,7 +20,7 @@ import { registerSubmit } from "../src/mcp/submit.js";
 import { createLedger, type Ledger } from "../src/signing/ledger.js";
 import { presetPolicy, type Policy } from "../src/signing/policy.js";
 import { rejectedByNode } from "../src/signing/send.js";
-import { setPreflight, type PreflightTransaction } from "../src/signing/preflight.js";
+import { setPreflight, type PreflightResult, type PreflightTransaction } from "../src/signing/preflight.js";
 import type { Signer, SignerConfig } from "../src/signing/signer.js";
 import { ANVIL_ADDRESS, ANVIL_KEY } from "./helpers.js";
 import { fakeChain, type FakeSend } from "./support/fake-chain.js";
@@ -641,7 +641,7 @@ describe("telling a refusal from a send whose outcome is unknown", () => {
 });
 
 describe("the preflight seam", () => {
-  const seen = (into: PreflightTransaction[]) => async (transaction: PreflightTransaction) => { into.push(transaction); };
+  const seen = (into: PreflightTransaction[]) => async (transaction: PreflightTransaction): Promise<PreflightResult> => { into.push(transaction); return { decision: "allow" }; };
 
   test("is called with the chain, the destination, the data and the value, in both rounds", async () => {
     const calls: PreflightTransaction[] = [];
@@ -668,7 +668,7 @@ describe("the preflight seam", () => {
     const calls: PreflightTransaction[] = [];
     let spentWhenCalled: bigint | undefined;
     const { call, ledger } = await setup({ policy: policyWith({ confirm: "never" }) });
-    setPreflight(async (transaction) => { calls.push(transaction); spentWhenCalled = await ledger.used(NATIVE_KEY); });
+    setPreflight(async (transaction) => { calls.push(transaction); spentWhenCalled = await ledger.used(NATIVE_KEY); return { decision: "allow" }; });
     expect((await call(transfer())).data?.status).toBe("sent");
     expect(spentWhenCalled).toBe(0n);
     expect(await ledger.used(NATIVE_KEY)).toBeGreaterThan(0n);
@@ -692,6 +692,156 @@ describe("the preflight seam", () => {
   test("does nothing by default", async () => {
     const { call } = await setup();
     expect((await call(transfer())).data?.status).toBe("sent");
+  });
+});
+
+describe("what the preflight answers", () => {
+  const WARNING = "The preflight command warns: the destination changed recently";
+  const answers = (...results: PreflightResult[]) => {
+    let round = 0;
+    setPreflight(async () => results[Math.min(round++, results.length - 1)]!);
+  };
+  const nothingSent = async ({ raw, ledger }: { raw: Hex[]; ledger: Ledger }) => {
+    expect(raw).toHaveLength(0);
+    expect(await ledger.used(NATIVE_KEY)).toBe(0n);
+  };
+
+  test("block refuses with the reason: no form, nothing signed, nothing reserved", async () => {
+    answers({ decision: "block", reason: "The preflight command blocked this transaction: the destination is on a deny list" });
+    const made = await setup();
+    const { text, data } = await made.call(transfer());
+    expect(data).toMatchObject({ status: "refused", reason: "The preflight command blocked this transaction: the destination is on a deny list" });
+    expect(text).toStartWith("Nothing was signed or sent: The preflight command blocked this transaction");
+    expect(made.forms).toHaveLength(0);
+    await nothingSent(made);
+  });
+
+  test("block refuses under every policy, off included", async () => {
+    for (const policy of [policyWith({ confirm: "never" }), { ...presetPolicy("off") }, { ...policyWith(), mode: "strict" as const, allow: [TO as Lowercase<typeof TO>] }]) {
+      answers({ decision: "block", reason: "blocked" });
+      const made = await setup({ policy });
+      expect((await made.call(transfer())).data?.status).toBe("refused");
+      await nothingSent(made);
+    }
+  });
+
+  test("warn under standard is shown in the confirmation form, and the send goes on when the person approves", async () => {
+    answers({ decision: "warn", reason: WARNING });
+    const { call, forms, raw } = await setup();
+    expect((await call(transfer())).data?.status).toBe("sent");
+    expect(forms).toHaveLength(1);
+    expect(forms[0]).toContain(WARNING);
+    expect(raw).toHaveLength(1);
+  });
+
+  test("warn refuses when the policy sets hook-warning to stop, and always under strict", async () => {
+    const standard = policyWith();
+    const strict = { ...policyWith(), mode: "strict" as const, allow: [TO as Lowercase<typeof TO>] };
+    for (const policy of [{ ...standard, flags: { ...standard.flags, "hook-warning": "stop" as const } }, strict, { ...strict, flags: { ...strict.flags, "hook-warning": "warn" as const } }]) {
+      answers({ decision: "warn", reason: WARNING });
+      const made = await setup({ policy });
+      const { data } = await made.call(transfer());
+      expect(data).toMatchObject({ status: "refused", reason: WARNING });
+      expect(made.forms).toHaveLength(0);
+      await nothingSent(made);
+    }
+  });
+
+  test("a warning that first appears after the person approved does not ride on that approval", async () => {
+    answers({ decision: "allow" }, { decision: "warn", reason: WARNING });
+    const made = await setup();
+    const { data } = await made.call(transfer());
+    expect(data?.status).toBe("refused");
+    expect(data?.reason).toContain("what the person approved no longer matches this transaction");
+    expect(made.forms).toHaveLength(1);
+    expect(made.forms[0]).not.toContain(WARNING);
+    await nothingSent(made);
+  });
+
+  test("a warning that changes after the person approved does not ride on that approval either", async () => {
+    answers({ decision: "warn", reason: WARNING }, { decision: "warn", reason: "The preflight command warns: something else" });
+    const made = await setup();
+    expect((await made.call(transfer())).data?.status).toBe("refused");
+    await nothingSent(made);
+  });
+
+  test("a block after the person approved still refuses", async () => {
+    answers({ decision: "allow" }, { decision: "block", reason: "blocked" });
+    const made = await setup();
+    expect((await made.call(transfer())).data).toMatchObject({ status: "refused", reason: "blocked" });
+    expect(made.forms).toHaveLength(1);
+    await nothingSent(made);
+  });
+
+  test("allow never overrides a refusal: a send the policy refuses is refused, and the preflight is not asked", async () => {
+    let asked = 0;
+    setPreflight(async () => { asked += 1; return { decision: "allow" }; });
+    const overCap = await setup();
+    expect((await overCap.call(transfer("1.5"))).data?.status).toBe("refused");
+    const notListed = await setup({ policy: policyWith({ allow: [OTHER as Lowercase<typeof OTHER>] }) });
+    expect((await notListed.call(transfer())).data?.status).toBe("refused");
+    const call = await setup();
+    expect((await call.call({ chain: "base", kind: "call", to: TOKEN, abi: ["function poke()"], functionName: "poke" })).data?.status).not.toBe("sent");
+    expect(asked).toBe(0);
+    for (const made of [overCap, notListed, call]) await nothingSent(made);
+  });
+
+  test("allow leaves the form, the transaction and the ledger exactly as with no preflight", async () => {
+    const plain = await setup();
+    const before = await plain.call(transfer());
+    answers({ decision: "allow" });
+    const checked = await setup();
+    const after = await checked.call(transfer());
+    const code = /code: \d{6}/;
+    expect(checked.forms.map((form) => form.replace(code, ""))).toEqual(plain.forms.map((form) => form.replace(code, "")));
+    expect(after.data).toEqual(before.data);
+    expect(checked.raw).toEqual(plain.raw);
+    expect(await checked.ledger.used(NATIVE_KEY)).toBe(await plain.ledger.used(NATIVE_KEY));
+  });
+});
+
+describe("a preflight command in the policy", () => {
+  const SCRIPT = resolve(import.meta.dir, "support", "preflight-command.mjs");
+  const withCommand = (mode: string, onError: "warn" | "block" = "block", changes: Partial<Policy> = {}) => {
+    const record = join(dir, "record.json");
+    return { record, policy: policyWith({ confirm: "never", preflight: { command: [process.execPath, SCRIPT, mode, record], onError }, ...changes }) };
+  };
+
+  test("allow: the command sees the transaction and the send goes through", async () => {
+    const { record, policy } = withCommand("allow");
+    const { call, raw } = await setup({ policy });
+    expect((await call(transfer())).data?.status).toBe("sent");
+    expect(raw).toHaveLength(1);
+    expect(JSON.parse(JSON.parse(readFileSync(record, "utf8")).input)).toEqual({ chain_id: 8453, to: TO, value: "100000000000000000", data: "0x" });
+  });
+
+  test("block: the send is refused with the command's reason", async () => {
+    const { policy } = withCommand("block");
+    const { call, raw, ledger } = await setup({ policy });
+    expect((await call(transfer())).data).toMatchObject({ status: "refused", reason: "The preflight command blocked this transaction: the destination is on a deny list" });
+    expect(raw).toHaveLength(0);
+    expect(await ledger.used(NATIVE_KEY)).toBe(0n);
+  });
+
+  test("a command that fails follows on_error: block refuses, warn follows the hook-warning flag", async () => {
+    const blocked = await setup({ policy: withCommand("exit", "block").policy });
+    expect((await blocked.call(transfer())).data).toMatchObject({ status: "refused", reason: "The preflight command exited with an error, so the transaction could not be checked" });
+    expect(blocked.raw).toHaveLength(0);
+
+    const warned = await setup({ policy: withCommand("exit", "warn").policy });
+    expect((await warned.call(transfer())).data?.status).toBe("sent");
+
+    const standard = policyWith();
+    const stopped = await setup({ policy: withCommand("exit", "warn", { flags: { ...standard.flags, "hook-warning": "stop" } }).policy });
+    expect((await stopped.call(transfer())).data?.status).toBe("refused");
+    expect(stopped.raw).toHaveLength(0);
+  });
+
+  test("the command is not started for a send the policy refuses", async () => {
+    const { record, policy } = withCommand("allow");
+    const { call } = await setup({ policy });
+    expect((await call(transfer("1.5"))).data?.status).toBe("refused");
+    expect(existsSync(record)).toBe(false);
   });
 });
 

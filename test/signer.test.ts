@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { english, generateMnemonic, mnemonicToAccount } from "viem/accounts";
 import { parseGwei, recoverTransactionAddress, type Address, type TransactionSerializable } from "viem";
 import { EvmError } from "../src/core/errors.js";
@@ -243,6 +246,21 @@ describe("signing at startup", () => {
     const { out, log } = lines();
     configureSigning("stdio", { EVM_SIGNER: "env", EVM_PRIVATE_KEY: KEY, EVM_SIGNING_LEDGER: "/var/lib/evm/ledger.jsonl" }, log);
     expect(out).toContain("Spend ledger: /var/lib/evm/ledger.jsonl");
+  });
+
+  test("a preflight command is logged as on, with what its failure means, and never its command line", () => {
+    const folder = mkdtempSync(join(tmpdir(), "evm-signer-"));
+    try {
+      const path = join(folder, "policy.json");
+      writeFileSync(path, JSON.stringify({ preflight: { command: ["check-transaction", "--token", "hunter2"], on_error: "block" } }));
+      const { out, log } = lines();
+      configureSigning("stdio", { EVM_SIGNER: "env", EVM_PRIVATE_KEY: KEY, EVM_SIGNING_POLICY: path }, log);
+      expect(out.at(-1)).toBe("Preflight command: on, and a failure of it blocks the send");
+      expect(out.join("\n")).not.toContain("hunter2");
+      expect(out.join("\n")).not.toContain("check-transaction");
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   test("turning confirmation off shows in the policy line", () => {

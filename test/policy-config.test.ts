@@ -392,6 +392,81 @@ describe("flags in a policy file", () => {
   });
 });
 
+describe("preflight in a policy file", () => {
+  const command = ["/usr/local/bin/check-transaction", "--strict"];
+  const loadOn = (contents: unknown, platform: NodeJS.Platform) => {
+    const { env, readFile } = file(contents);
+    return loadPolicy(env, readFile, platform);
+  };
+
+  test("is absent unless the file sets it, under every preset and with any other field", () => {
+    for (const preset of ["strict", "standard", "off"] as const) expect(loadPolicy({ EVM_SIGNING_POLICY: preset }).preflight).toBeUndefined();
+    expect(load({}).preflight).toBeUndefined();
+    expect(load({ extends: "strict", allow: [BOB], flags: { "hook-warning": "stop" } }).preflight).toBeUndefined();
+    expect(load({})).toEqual(presetPolicy("standard"));
+  });
+
+  test("takes a command as a list and an on_error of warn or block", () => {
+    expect(load({ preflight: { command, on_error: "block" } }).preflight).toEqual({ command, onError: "block" });
+    expect(load({ extends: "strict", preflight: { command: ["check-transaction"], on_error: "warn" } }).preflight).toEqual({ command: ["check-transaction"], onError: "warn" });
+    // Arguments are kept as written, whatever a shell would make of them.
+    const odd = ["/bin/check", "", "a b", "$(id)", "; rm -rf /", "&& x", "%PATH%", "../relative/argument"];
+    expect(load({ preflight: { command: odd, on_error: "block" } }).preflight?.command).toEqual(odd);
+  });
+
+  test("on_error is required: there is no default for what a broken check means", () => {
+    const error = refusal(() => load({ preflight: { command } }));
+    expect(error.detail).toContain("on_error");
+    expect(error.next).toContain("block");
+    expect(error.next).toContain("warn");
+    for (const value of [null, "", "allow", "ignore", "BLOCK", true, 0, SECRET]) refusal(() => load({ preflight: { command, on_error: value } }));
+  });
+
+  test("a command that is not a list of text is refused, and a command line is never accepted", () => {
+    for (const value of [undefined, null, "/bin/check --strict", [], {}, [7], ["/bin/check", null], ["/bin/check", ["nested"]], [""], ["/bin/check", "a\u0000b"], ["/bin/check", "x".repeat(1025)], Array(33).fill("/bin/check")]) {
+      refusal(() => load({ preflight: { command: value, on_error: "block" } }));
+    }
+    const error = refusal(() => load({ preflight: { command: `/bin/check ${SECRET}`, on_error: "block" } }));
+    expect(error.next).toContain("no shell");
+  });
+
+  test("the program is a name or an absolute path, never a path relative to where the server started", () => {
+    for (const program of ["./check", "bin/check", "../check", "bin\\check.exe"]) {
+      const error = refusal(() => load({ preflight: { command: [program], on_error: "block" } }));
+      expect(error.next).toContain("absolute path");
+    }
+    expect(load({ preflight: { command: ["node", "./relative-argument.js"], on_error: "block" } }).preflight?.command[0]).toBe("node");
+  });
+
+  test("on Windows a batch file is refused, since it would run through a shell", () => {
+    for (const program of ["check.cmd", "check.BAT", "/tools/check.cmd"]) {
+      refusal(() => loadOn({ preflight: { command: [program, "x"], on_error: "block" } }, "win32"));
+      expect(loadOn({ preflight: { command: [program, "x"], on_error: "block" } }, "linux").preflight?.command[0]).toBe(program);
+    }
+    expect(loadOn({ preflight: { command: ["node.exe", "check.cmd"], on_error: "block" } }, "win32").preflight?.command).toEqual(["node.exe", "check.cmd"]);
+  });
+
+  test("there is no url mode and no other field", () => {
+    for (const extra of [{ url: "https://example.invalid/check" }, { shell: true }, { timeout: 60 }, { env: {} }, { [SECRET]: 1 }]) {
+      const error = refusal(() => load({ preflight: { command, on_error: "block", ...extra } }));
+      expect(error.detail).toContain("preflight");
+    }
+    refusal(() => load({ preflight: { url: "https://example.invalid/check", on_error: "block" } }));
+    for (const value of [null, "node check.js", ["node"], true]) refusal(() => load({ preflight: value }));
+  });
+
+  test("a file that starts from off cannot set it, like every other check", () => {
+    const error = refusal(() => load({ extends: "off", preflight: { command, on_error: "block" } }));
+    expect(error.detail).toContain("preflight");
+  });
+
+  test("setting it changes nothing else in the policy", () => {
+    const { preflight, ...rest } = load({ preflight: { command, on_error: "block" } });
+    expect(preflight).toBeDefined();
+    expect(rest).toEqual(presetPolicy("standard"));
+  });
+});
+
 describe("a file that starts from off", () => {
   test("may set confirmation and nothing else, and still warns at startup", () => {
     const policy = load({ extends: "off", confirm: "always" });
