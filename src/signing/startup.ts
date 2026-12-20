@@ -20,6 +20,8 @@ export function configureSigning(
     log(`Signer: ${config.signer.backend}, account ${config.signer.address()}`);
     log(`Signing policy: ${config.policy.mode}${config.policy.mode !== "off" && config.policy.confirm === "never" ? ", confirmation off" : ""}`);
     log(`Spend ledger: ${config.ledgerPath}`);
+    // The command line is not logged: an argument could be a secret.
+    if (config.policy.preflight) log(`Preflight command: on, and a failure of it ${config.policy.preflight.onError === "block" ? "blocks the send" : "counts as a warning"}`);
   }
   return config;
 }

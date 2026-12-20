@@ -1,4 +1,5 @@
 import { formatUnits, type Address } from "viem";
+import type { PreflightConfig } from "./preflight.js";
 
 /**
  * The rules a send must pass before the server signs it. `check` is pure: it reads a policy and a
@@ -40,6 +41,8 @@ export interface Policy {
   caps: Record<string, Cap>;
   confirm: "always" | "never";
   flags: Record<Flag, FlagMode>;
+  /** The command that looks at each transaction the policy allows. Absent unless a policy file sets it. */
+  preflight?: PreflightConfig;
   /** Printed to stderr at startup when the policy deserves a warning. */
   notice?: string;
 }
@@ -146,6 +149,11 @@ function capAdvice(asset: Asset): string {
   return `Add a cap named ${asset.keys[0]} to the policy file, or send it from your own wallet with prepare`;
 }
 
+/** Whether a risk refuses the send. A flag the policy has no setting for is a stop: only an explicit warn lets a risk through. */
+export function stops(policy: Policy, flag: Flag): boolean {
+  return policy.mode === "strict" || policy.flags[flag] !== "warn";
+}
+
 /** Judges one transaction. Presets decide how much is checked; `off` checks nothing. */
 export function check(policy: Policy, proposal: Proposal): Verdict {
   if (policy.mode === "off") return { ok: true, confirm: policy.confirm === "always", notes: [], debits: [] };
@@ -156,8 +164,7 @@ export function check(policy: Policy, proposal: Proposal): Verdict {
   if (!proposal.classified) return refuse("The server cannot tell everything this transaction does", "Use prepare to review it and send it from your own wallet");
 
   for (const risk of proposal.risks) {
-    // A flag the policy has no setting for is a stop: only an explicit warn lets a risk through.
-    if (strict || policy.flags[risk.flag] !== "warn") {
+    if (stops(policy, risk.flag)) {
       return refuse(risk.note, "Use prepare to review it and send it from your own wallet");
     }
     notes.push(risk.note);

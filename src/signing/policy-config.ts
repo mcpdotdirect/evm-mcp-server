@@ -4,6 +4,7 @@ import { isAbsolute, join } from "node:path";
 import { isAddress, parseUnits, type Address } from "viem";
 import { invalid } from "./invalid.js";
 import { FLAGS, SCALE, presetPolicy, type Cap, type Flag, type FlagMode, type Policy, type PolicyMode } from "./policy.js";
+import type { PreflightConfig } from "./preflight.js";
 
 /**
  * Reads the signing policy from the environment and, when EVM_SIGNING_POLICY names one, a JSON
@@ -12,11 +13,14 @@ import { FLAGS, SCALE, presetPolicy, type Cap, type Flag, type FlagMode, type Po
  */
 
 const PRESETS: readonly PolicyMode[] = ["strict", "standard", "off"];
-const FILE_FIELDS = ["extends", "allow", "spenders", "caps", "confirm", "flags"] as const;
+const FILE_FIELDS = ["extends", "allow", "spenders", "caps", "confirm", "flags", "preflight"] as const;
 /** What a file may still set when it starts from `off`, which checks nothing else. */
 const OFF_FIELDS = ["extends", "confirm"];
 const MAX_FILE_BYTES = 64 * 1024;
 const MAX_ADDRESSES = 1000;
+const MAX_COMMAND_PARTS = 32;
+const MAX_COMMAND_PART_LENGTH = 1024;
+const PREFLIGHT_EXAMPLE = '"preflight": {"command": ["/usr/local/bin/check-transaction", "--strict"], "on_error": "block"}';
 const CAPS_EXAMPLE = "ETH:0.05/0.2,USDC:100/500";
 
 /** A name that is safe to show back: short and made of plain characters, so it cannot be a pasted secret. */
@@ -148,6 +152,43 @@ function parseFlags(value: unknown): Partial<Record<Flag, FlagMode>> {
   return flags;
 }
 
+/**
+ * The `preflight` block: one local command as a list of the program and its arguments, and what a
+ * failure of it counts as. The list is never joined into a line for a shell, so there is no string
+ * form, and `on_error` has no default: whether a broken check stops a send is for the person to say.
+ */
+function parsePreflight(value: unknown, platform: NodeJS.Platform): PreflightConfig {
+  if (!isObject(value)) throw invalid("preflight in the policy file must be an object", `Write it as ${PREFLIGHT_EXAMPLE}`);
+  for (const field of Object.keys(value)) {
+    if (field !== "command" && field !== "on_error") {
+      throw invalid(`preflight in the policy file has ${named(field, "an unknown field")}, which is not used`, "preflight has only command and on_error");
+    }
+  }
+  const { command, on_error: onError } = value;
+  if (!Array.isArray(command) || command.length === 0) {
+    throw invalid("command in preflight must be a list of the program and its arguments", `Write each part as its own entry, as in ${PREFLIGHT_EXAMPLE}; a single command line is not accepted, because no shell runs it`);
+  }
+  if (command.length > MAX_COMMAND_PARTS) throw invalid(`command in preflight has more than ${MAX_COMMAND_PARTS} parts`, "Put the rest in a script and name the script");
+  for (const part of command) {
+    if (typeof part !== "string" || part.length > MAX_COMMAND_PART_LENGTH || part.includes("\0")) {
+      throw invalid("A part of command in preflight is not a short piece of text", "Write the program and each argument as a string");
+    }
+  }
+  const program = command[0] as string;
+  // A bare name is looked up on PATH; a path must be absolute, for the same reason the policy file's own path must be.
+  if (program === "" || (/[\\/]/.test(program) && !isAbsolute(program))) {
+    throw invalid("The program in preflight's command is not a name or an absolute path", "Start command with the program's absolute path, or with its name when it is on PATH; a relative path would depend on where the server was started");
+  }
+  if (platform === "win32" && /\.(cmd|bat)$/i.test(program)) {
+    throw invalid("The program in preflight's command is a batch file, which Windows runs through a shell", "Name the program that runs your script, such as node.exe, and pass the script as an argument");
+  }
+  if (onError === undefined) {
+    throw invalid("preflight in the policy file has no on_error", 'Set "on_error" to "block" to refuse a send when the command fails or runs out of time, or to "warn" to treat that as a warning');
+  }
+  if (onError !== "warn" && onError !== "block") throw invalid("on_error in preflight must be warn or block", 'Set it to "block" or "warn"');
+  return { command: [...(command as string[])], onError };
+}
+
 const OFF_NOTICE =
   "The signing policy is off (EVM_SIGNING_POLICY=off). This server will sign whatever the agent asks, with no limits and no allowlist, and without asking you to confirm unless you ask for it with a policy file or EVM_SIGNING_CONFIRM=always. Use it only with a throwaway key that holds money you can afford to lose.";
 
@@ -156,7 +197,11 @@ const OFF_NOTICE =
  * confirmation settings in the environment. Nothing loosens a strict policy. Throws a
  * SIGNER_CONFIG_INVALID error when something cannot be used.
  */
-export function loadPolicy(env: NodeJS.ProcessEnv = process.env, readFile: (path: string) => string = (path) => readFileSync(path, "utf8")): Policy {
+export function loadPolicy(
+  env: NodeJS.ProcessEnv = process.env,
+  readFile: (path: string) => string = (path) => readFileSync(path, "utf8"),
+  platform: NodeJS.Platform = process.platform,
+): Policy {
   const setting = env.EVM_SIGNING_POLICY?.trim() ?? "";
   let file: Json | undefined;
   let start: PolicyMode = "standard";
@@ -229,6 +274,8 @@ export function loadPolicy(env: NodeJS.ProcessEnv = process.env, readFile: (path
     throw invalid("A strict policy always asks for confirmation, so confirm cannot be never", "Extend standard to turn confirmation off, or remove the setting");
   }
   if (confirm) policy.confirm = confirm;
+
+  if (Object.hasOwn(fromFile, "preflight")) policy.preflight = parsePreflight(fromFile.preflight, platform);
 
   if (start === "off") policy.notice = OFF_NOTICE;
   return policy;
