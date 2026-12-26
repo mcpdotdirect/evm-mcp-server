@@ -95,6 +95,8 @@ const result = await callTool("balances", { chain: "base", owner: "vitalik.eth" 
 console.log(result.summary, result.data);
 ```
 
+For a worked example, run `bun scripts/aave-usdc.ts base <address>` from the checkout after `bun install`. The [script](../scripts/aave-usdc.ts) gets a public Aave V3 reserve snapshot from Bitpont ([Base](https://www.bitpont.com/earn/base/aave/usdc/) or [Ethereum](https://www.bitpont.com/earn/ethereum/aave/usdc/)), then calls `balances` at that block for USDC and its receipt token. Only the network goes to Bitpont. Your RPC provider sees the balance queries. Pool cash is shared liquidity, not a withdrawal quote. Collateral requirements and reserve restrictions still apply. The server does not run this example automatically.
+
 ## Install and connect
 
 The server runs with `npx`. Add it to your MCP client's config (`claude_desktop_config.json` for Claude Desktop, `.cursor/mcp.json` for Cursor):
