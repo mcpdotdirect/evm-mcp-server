@@ -32,7 +32,7 @@ This is an MCP server. MCP (Model Context Protocol) is an open standard for conn
   "mcpServers": {
     "evm-mcp-server": {
       "command": "npx",
-      "args": ["-y", "@mcpdotdirect/evm-mcp-server@3.0.0"]
+      "args": ["-y", "@mcpdotdirect/evm-mcp-server@3.1.0"]
     }
   }
 }
@@ -41,14 +41,14 @@ This is an MCP server. MCP (Model Context Protocol) is an open standard for conn
 **Claude Code**, if you work with an assistant in your terminal. One line:
 
 ```bash
-claude mcp add evm-mcp-server -- npx -y @mcpdotdirect/evm-mcp-server@3.0.0
+claude mcp add evm-mcp-server -- npx -y @mcpdotdirect/evm-mcp-server@3.1.0
 ```
 
 **Cursor**, if you work in the Cursor editor. Add the same `mcpServers` block to `.cursor/mcp.json` in your project.
 
 **Another MCP client.** Give it the same `npx` command. If it can only connect over HTTP, use HTTP mode, described in [docs/reference.md](docs/reference.md#install-and-connect), and pin the version there too.
 
-These examples pin a version (`@3.0.0` after the package name) so that a new release, including a tampered one, does not run next to your payments until you choose to update. To update, change the version number.
+These examples pin a version (`@3.1.0` after the package name) so that a new release, including a tampered one, does not run next to your payments until you choose to update. To update, change the version number.
 
 **Check that it works.** Restart your app (or start a new Claude Code session) and ask "Use evm-mcp-server to tell me what block Base is at." The assistant should call the server's `chains` tool and answer with a recent Base block number and the current gas price. If it has no such tool, open your app's MCP settings and check that the server is listed and connected.
 
@@ -74,7 +74,7 @@ If the check says it would fail, none of these is given: fix the cause and ask a
 
 If you run the server yourself over stdio, you can let it send simple payments from your own account. The key goes in the server's settings or a service you run, never in a chat. The server then has a ninth tool, `submit`, that sends a transfer of the coin or a token, or a token approval. There are three ways to give it the key:
 
-- **A keystore file** (`EVM_SIGNER=keystore`). `npx -p @mcpdotdirect/evm-mcp-server@3.0.0 evm-cli wallet create` makes an encrypted key, stores its password in the OS keychain (only the macOS Keychain has been tried; for a machine without one, see the reference) and prints the config to paste, so the client config holds no secret (a program that can run node as you can still reach both). Back up the keystore file and its password before you fund it: together they are the only copy of the key. Use `import` for a key you already have; `import --from-env` copies the key from an `env` setup: it reads `EVM_PRIVATE_KEY`, or `EVM_MNEMONIC` and `EVM_ACCOUNT_INDEX`, from the shell you run it in, so export them there first (plain `import` asks for a private key at a hidden prompt, which keeps it out of shell history), and remove the key from the client config once the new config works.
+- **A keystore file** (`EVM_SIGNER=keystore`). `npx -p @mcpdotdirect/evm-mcp-server@3.1.0 evm-cli wallet create` makes an encrypted key, stores its password in the OS keychain (only the macOS Keychain has been tried; for a machine without one, see the reference) and prints the config to paste, so the client config holds no secret (a program that can run node as you can still reach both). Back up the keystore file and its password before you fund it: together they are the only copy of the key. Use `import` for a key you already have; `import --from-env` copies the key from an `env` setup: it reads `EVM_PRIVATE_KEY`, or `EVM_MNEMONIC` and `EVM_ACCOUNT_INDEX`, from the shell you run it in, so export them there first (plain `import` asks for a private key at a hidden prompt, which keeps it out of shell history), and remove the key from the client config once the new config works.
 - **A signing service** (`EVM_SIGNER=remote`, with `EVM_SIGNER_URL`, `EVM_SIGNER_ADDRESS` and `EVM_SIGNER_PROTOCOL`). The server asks your Web3Signer or Clef to sign and never holds the key. The server's caps do not bind the service: anything that can reach it can ask it to sign, so let nothing but this server reach it, and set hard limits in the service itself (a Clef rules file, or a proxy in front of Web3Signer). It has been run against Web3Signer 26.12.0 and Clef 1.17.3 on a local chain; see [the reference](docs/reference.md#remote-signers) for how to set up the service.
 - **The key itself** (`EVM_SIGNER=env`, with `EVM_PRIVATE_KEY` or `EVM_MNEMONIC` in the server's `env`). The simplest, and the key then sits in the client config in plain text.
 
@@ -82,7 +82,7 @@ Each way also needs the limits the server must stay within, in `EVM_SIGNING_CAPS
 
 Each send is checked against your limits first, and then, unless you turned confirmation off, the server asks you to approve it in a form that shows the network, the amount, the full recipient address and the most the gas fee can come to (chains such as Base and Optimism also charge a separate data fee, which the limits do not count; the form says so on the chains the server knows charge it, and other rollups may charge one it does not mention). The form carries a short code you type to approve it; declining or closing it stops the payment, and nothing is signed until you approve. A client that cannot show such a form gets a refusal instead of a payment. The form is only as safe as the app that shows it: an app that answers it by itself, or `EVM_SIGNING_CONFIRM=never`, means nobody looks before the payment goes out. `submit` does not send other contract calls: use `prepare` for those and approve them in your own wallet.
 
-This mode is meant for a key funded with no more than its limits. If hidden instructions steer your assistant, the limits are what bound the loss: under the default `standard` policy it can send up to your caps in every 24 hours, to any address. That holds only while the agent cannot change the policy file, the ledger or your MCP client config, and cannot run commands that read the key or reach the signing service (see the [security model](docs/reference.md#security)). A list of allowed recipients in the policy file also limits where the money can go, once it also lists the spenders an approval may name (otherwise an approval can still go to anyone). HTTP mode never signs. The details, including the policy presets and what happens when the network does not answer, are in [docs/reference.md](docs/reference.md#submit).
+This mode is meant for a key funded with no more than its limits. If hidden instructions steer your assistant, the limits are what bound the loss: under the default `standard` policy it can send up to your caps on each network in every 24 hours, to any address. That holds only while the agent cannot change the policy file, the ledger or your MCP client config, and cannot run commands that read the key or reach the signing service (see the [security model](docs/reference.md#security)). A list of allowed recipients in the policy file also limits where the money can go, once it also lists the spenders an approval may name (otherwise an approval can still go to anyone). HTTP mode never signs. The details, including the policy presets and what happens when the network does not answer, are in [docs/reference.md](docs/reference.md#submit).
 
 ## Approving in your browser (optional)
 
@@ -94,7 +94,7 @@ To turn it on, set `EVM_REVIEW_PAGE` to `1` in the server's `env` in your MCP cl
 "env": { "EVM_REVIEW_PAGE": "1" }
 ```
 
-In Claude Code, remove the entry with `claude mcp remove evm-mcp-server` and add it again with the variable: `claude mcp add evm-mcp-server -e EVM_REVIEW_PAGE=1 -- npx -y @mcpdotdirect/evm-mcp-server@3.0.0`.
+In Claude Code, remove the entry with `claude mcp remove evm-mcp-server` and add it again with the variable: `claude mcp add evm-mcp-server -e EVM_REVIEW_PAGE=1 -- npx -y @mcpdotdirect/evm-mcp-server@3.1.0`.
 
 If you run the server in HTTP mode, set `EVM_REVIEW_PAGE=1` in the environment of the command that starts it instead. Then, when your assistant prepares a payment, ask it for a review page link.
 

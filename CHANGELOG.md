@@ -1,3 +1,24 @@
+# [3.1.0](https://github.com/mcpdotdirect/evm-mcp-server/compare/v3.0.0...v3.1.0) (2026-12-29)
+
+### Bug Fixes
+
+* **prepare:** price a chain without EIP-1559 by gasPrice ([3327a87](https://github.com/mcpdotdirect/evm-mcp-server/commit/3327a876f460a0dd9ba889924462b659632670fd))
+* **signing:** give a root URL example for a remote signer URL that does not parse ([7272093](https://github.com/mcpdotdirect/evm-mcp-server/commit/7272093fa8e180e2a7b98940d0eb013c536a39e3))
+* **signing:** key spend windows by canonical identity, not the matched cap key ([432ca8f](https://github.com/mcpdotdirect/evm-mcp-server/commit/432ca8fdf7c7f8b8ef302a83deb39b4dbe736997))
+* **signing:** let an address cap beat a symbol cap for a listed token ([2c2380e](https://github.com/mcpdotdirect/evm-mcp-server/commit/2c2380e9b244e70fb5fecbe17b4b3e872177a44a))
+* **submit:** keep the reservation when a node refusal follows an RPC failover ([bdfe167](https://github.com/mcpdotdirect/evm-mcp-server/commit/bdfe167149b70876180afb8214fa27723ba44199))
+
+### Features
+
+* **cli:** add evm-cli wallet ([2697ae3](https://github.com/mcpdotdirect/evm-mcp-server/commit/2697ae3ceed2504c6a41d7db60afaaaa85af995c))
+* **mcp:** add the submit tool for transfers and approvals ([29951d3](https://github.com/mcpdotdirect/evm-mcp-server/commit/29951d3bb0a212732de210a82b29ee516c2999d2))
+* **mcp:** seal and single-use confirmation state ([4dcbb8d](https://github.com/mcpdotdirect/evm-mcp-server/commit/4dcbb8d3f06c11ecf6aa738fdd081282616de43d)), references [#40](https://github.com/mcpdotdirect/evm-mcp-server/issues/40)
+* **signing:** add a remote signer for Web3Signer and Clef ([dbd0569](https://github.com/mcpdotdirect/evm-mcp-server/commit/dbd0569bce29da0f0ec468c6a3c22f0ff7dbb31a))
+* **signing:** add a signer interface and the env backend ([1cbb528](https://github.com/mcpdotdirect/evm-mcp-server/commit/1cbb528a66bf301fe51b735384678527efce1ac5))
+* **signing:** add an opt-in preflight command to the signing policy ([7cb3de1](https://github.com/mcpdotdirect/evm-mcp-server/commit/7cb3de110b0b0fca540b441df95b04213d7093ba)), references [#43](https://github.com/mcpdotdirect/evm-mcp-server/issues/43)
+* **signing:** add signing policy presets and a spend ledger ([e94c062](https://github.com/mcpdotdirect/evm-mcp-server/commit/e94c062ea5706778133e5990e8c9b5013efc9369))
+* **signing:** add the keystore signer ([6a1e8ea](https://github.com/mcpdotdirect/evm-mcp-server/commit/6a1e8ea29a818b2aba493651b1ac9bd8599e2293))
+
 # [3.0.0](https://github.com/mcpdotdirect/evm-mcp-server/compare/v2.0.5...v3.0.0) (2026-12-17)
 
 * feat!: add the explain_tx tool and retire the last v2 tools ([36259c8](https://github.com/mcpdotdirect/evm-mcp-server/commit/36259c87075ad623aebc20aa329f8aa9f7c4f2fd))

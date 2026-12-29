@@ -116,7 +116,7 @@ fallback. The decision (section 8, decision 1) is to give them one in 3.0, opt-i
 with the flag set, `prepare` returns a link to a page the server hosts on loopback. The page shows
 the same verify card the summary gives, warnings first, with the full recipient or spender, the
 network and the amount in human units, and a button that sends the prepared transaction through the
-person's own injected browser wallet (EIP-1193, such as MetaMask). The server never holds, sees or
+person's own injected browser wallet (EIP-1193, such as MetaMask). The page never holds, sees or
 asks for a key: the wallet signs in the browser, as it always does.
 
 The security constraints are the point of the feature, not trimming around it, so they are fixed in

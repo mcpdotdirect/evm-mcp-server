@@ -35,7 +35,7 @@ export const input = z.object({
     + 'Without it, an unlimited request is refused with a plain error that offers the exact amount instead. Pass only when the person has knowingly chosen unlimited.'),
   reviewPage: z.boolean().optional().describe(
     'When true, and the operator has enabled the review page, also return a loopback link to a local page '
-    + 'that shows the same verify card and lets the person sign in their own browser wallet. Off by default; the server never holds a key.'),
+    + 'that shows the same verify card and lets the person sign in their own browser wallet. Off by default; the page holds no key.'),
 });
 export type Input = z.infer<typeof input>;
 
@@ -679,7 +679,7 @@ export const prepareTool = defineTool({
       else if (plan.manual) lines.push(`To approve: ${plan.manual}.`);
       // The review page is an alternative signing path: a local page that shows this same card and
       // signs in the person's own browser wallet. It is built only when the person asks and the
-      // operator enabled it; the server never holds a key. A failure to build it never fails prepare.
+      // operator enabled it; the page holds no key. A failure to build it never fails prepare.
       if (request.reviewPage) {
         const provider = getReviewPageProvider();
         if (!provider) {
