@@ -17,7 +17,7 @@ import { shortAddress } from "../core/registry.js";
 import type { Pinned } from "../core/tools/pinned.js";
 import { checkPlan, feePerGas, input as prepareInput, planFor, prepareTool, type Plan } from "../core/tools/prepare.js";
 import { preflight } from "../signing/preflight.js";
-import { check, type Verdict } from "../signing/policy.js";
+import { check, stops, type Verdict } from "../signing/policy.js";
 import { buildProposal, feeCeiling, feeCeilingsFrom } from "../signing/proposal.js";
 import { createLedger, type Ledger } from "../signing/ledger.js";
 import { awaitReceipt, broadcast } from "../signing/send.js";
@@ -68,6 +68,8 @@ interface Judged {
   fees: Awaited<ReturnType<typeof feePerGas>>;
   /** The most the fee can cost in wei, at this gas limit and fee. */
   cost: bigint;
+  /** What the preflight command warned, when it did. Part of what the person confirms. */
+  warning?: string;
 }
 
 /** The code a person types to approve one confirmation. It comes from a key only this process holds, so the sealed state does not reveal it. */
@@ -124,11 +126,16 @@ async function judge(request: Request, signing: Signing): Promise<{ refusal: Ref
   const cost = gasLimit * fees.max;
   const verdict = check(signing.policy, buildProposal({ chain, plan, simulated: true, fee: { max: cost, estimate: estimate * gasPrice } }));
   if (!verdict.ok) return { refusal: { reason: verdict.reason, next: verdict.next } };
-  await preflight({ chain_id: chain.id, to: plan.to, data: plan.data, value: plan.value.toString() });
-  return { judged: { pinned, plan, verdict, gasLimit, fees, cost } };
+  // The preflight sees only what the policy already allowed, and its answer can only stop the send or add a warning.
+  const answer = await preflight(signing.policy.preflight, { chain_id: chain.id, to: plan.to, value: plan.value.toString(), data: plan.data });
+  const next = "Use prepare to review it and send it from your own wallet";
+  if (answer.decision === "block") return { refusal: { reason: answer.reason, next } };
+  if (answer.decision !== "warn") return { judged: { pinned, plan, verdict, gasLimit, fees, cost } };
+  if (stops(signing.policy, "hook-warning")) return { refusal: { reason: answer.reason, next } };
+  return { judged: { pinned, plan, verdict: { ...verdict, notes: [...verdict.notes, answer.reason] }, gasLimit, fees, cost, warning: answer.reason } };
 }
 
-/** What the person confirms, as strings. The fee is a ceiling, so a small move in the fee between the rounds still matches it. */
+/** What the person confirms, as strings, with the preflight's warning when it gave one. The fee is a ceiling, so a small move in the fee between the rounds still matches it. */
 const digestOf = (judged: Judged, from: Address, ceiling: bigint) =>
   createOperationDigest(NAME, {
     chainId: String(judged.pinned.chain.id),
@@ -137,6 +144,8 @@ const digestOf = (judged: Judged, from: Address, ceiling: bigint) =>
     data: judged.plan.data,
     value: judged.plan.value.toString(),
     feeCeiling: ceiling.toString(),
+    // A warning the person was shown is part of what they approved; one they were not shown does not match.
+    ...(judged.warning === undefined ? {} : { preflightWarning: judged.warning }),
   });
 
 /** OP Stack chains (Base, Optimism and the like) charge a data fee for posting the transaction to Ethereum, on top of the gas fee and outside it. */
