@@ -20,7 +20,7 @@ const MAX_FILE_BYTES = 64 * 1024;
 const MAX_ADDRESSES = 1000;
 const MAX_COMMAND_PARTS = 32;
 const MAX_COMMAND_PART_LENGTH = 1024;
-const PREFLIGHT_EXAMPLE = '"preflight": {"command": ["/usr/local/bin/check-transaction", "--strict"], "on_error": "block"}';
+const PREFLIGHT_EXAMPLE = '"preflight": {"command": ["/usr/local/bin/check-transaction", "--strict"], "onError": "block"}';
 const CAPS_EXAMPLE = "ETH:0.05/0.2,USDC:100/500";
 
 /** A name that is safe to show back: short and made of plain characters, so it cannot be a pasted secret. */
@@ -155,16 +155,20 @@ function parseFlags(value: unknown): Partial<Record<Flag, FlagMode>> {
 /**
  * The `preflight` block: one local command as a list of the program and its arguments, and what a
  * failure of it counts as. The list is never joined into a line for a shell, so there is no string
- * form, and `on_error` has no default: whether a broken check stops a send is for the person to say.
+ * form, and `onError` has no default: whether a broken check stops a send is for the person to say.
  */
 function parsePreflight(value: unknown, platform: NodeJS.Platform): PreflightConfig {
   if (!isObject(value)) throw invalid("preflight in the policy file must be an object", `Write it as ${PREFLIGHT_EXAMPLE}`);
+  // Named on its own, so a file written with this spelling says what to change.
+  if (Object.hasOwn(value, "on_error")) {
+    throw invalid('preflight in the policy file has "on_error", which is spelled "onError"', 'Rename "on_error" to "onError"; its value stays the same');
+  }
   for (const field of Object.keys(value)) {
-    if (field !== "command" && field !== "on_error") {
-      throw invalid(`preflight in the policy file has ${named(field, "an unknown field")}, which is not used`, "preflight has only command and on_error");
+    if (field !== "command" && field !== "onError") {
+      throw invalid(`preflight in the policy file has ${named(field, "an unknown field")}, which is not used`, "preflight has only command and onError");
     }
   }
-  const { command, on_error: onError } = value;
+  const { command, onError } = value;
   if (!Array.isArray(command) || command.length === 0) {
     throw invalid("command in preflight must be a list of the program and its arguments", `Write each part as its own entry, as in ${PREFLIGHT_EXAMPLE}; a single command line is not accepted, because no shell runs it`);
   }
@@ -183,9 +187,9 @@ function parsePreflight(value: unknown, platform: NodeJS.Platform): PreflightCon
     throw invalid("The program in preflight's command is a batch file, which Windows runs through a shell", "Name the program that runs your script, such as node.exe, and pass the script as an argument");
   }
   if (onError === undefined) {
-    throw invalid("preflight in the policy file has no on_error", 'Set "on_error" to "block" to refuse a send when the command fails or runs out of time, or to "warn" to treat that as a warning');
+    throw invalid("preflight in the policy file has no onError", 'Set "onError" to "block" to refuse a send when the command fails or runs out of time, or to "warn" to treat that as a warning');
   }
-  if (onError !== "warn" && onError !== "block") throw invalid("on_error in preflight must be warn or block", 'Set it to "block" or "warn"');
+  if (onError !== "warn" && onError !== "block") throw invalid("onError in preflight must be warn or block", 'Set it to "block" or "warn"');
   return { command: [...(command as string[])], onError };
 }
 

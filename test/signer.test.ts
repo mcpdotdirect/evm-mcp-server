@@ -252,7 +252,7 @@ describe("signing at startup", () => {
     const folder = mkdtempSync(join(tmpdir(), "evm-signer-"));
     try {
       const path = join(folder, "policy.json");
-      writeFileSync(path, JSON.stringify({ preflight: { command: ["check-transaction", "--token", "hunter2"], on_error: "block" } }));
+      writeFileSync(path, JSON.stringify({ preflight: { command: ["check-transaction", "--token", "hunter2"], onError: "block" } }));
       const { out, log } = lines();
       configureSigning("stdio", { EVM_SIGNER: "env", EVM_PRIVATE_KEY: KEY, EVM_SIGNING_POLICY: path }, log);
       expect(out.at(-1)).toBe("Preflight command: on, and a failure of it blocks the send");

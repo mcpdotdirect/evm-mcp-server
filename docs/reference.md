@@ -143,12 +143,12 @@ A policy file may name one local command that looks at each transaction after th
   "extends": "standard",
   "preflight": {
     "command": ["/usr/local/bin/check-transaction", "--strict"],
-    "on_error": "block"
+    "onError": "block"
   }
 }
 ```
 
-`command` is a list: the program, then each argument as its own entry. The server starts the program directly and never through a shell, so nothing in an argument is expanded, split or run, and a single command line is refused. The program is an absolute path, or a bare name found on `PATH`; a relative path is refused. On Windows, name an executable (such as `node.exe` followed by a script), since a `.cmd` or `.bat` file would need a shell and is refused. `on_error` is required and is `block` or `warn`: it says what a command that fails counts as, and it has no default because whether a broken check stops a send is your decision. `preflight` has no other field. The server itself makes no network request for a preflight; whatever the command consults is up to the command you chose.
+`command` is a list: the program, then each argument as its own entry. The server starts the program directly and never through a shell, so nothing in an argument is expanded, split or run, and a single command line is refused. The program is an absolute path, or a bare name found on `PATH`; a relative path is refused. Prefer an absolute path: which program a bare name starts depends on the server's `PATH` and, on Windows, on the folder the server was started from. On Windows, name an executable (such as `node.exe` followed by a script), since a `.cmd` or `.bat` file would need a shell and is refused. `onError` is required and is `block` or `warn`: it says what a command that fails counts as, and it has no default because whether a broken check stops a send is your decision. `preflight` has no other field. The server itself makes no network request for a preflight; whatever the command consults is up to the command you chose.
 
 The server writes one JSON object to the command's standard input and closes it:
 
@@ -166,7 +166,9 @@ The command answers with one JSON object on standard output and exit code 0:
 
 `decision` is `allow`, `warn` or `block`, and `reason` is a string (it may be empty for `allow`). `allow` changes nothing. `block` refuses the send with the reason. `warn` raises the `hook-warning` flag with the reason: under `standard` it is shown in the confirmation form (and logged on stderr when confirmation is off), a file that sets `hook-warning` to `stop` refuses instead, and `strict` always refuses. The reason is shown to the person and returned to the assistant, so it is cleaned like onchain text and cut to 200 characters; treat it as a note, never as an instruction.
 
-A command that cannot be started, exits with a non-zero code, takes longer than 10 seconds (it is then stopped), prints more than 16 KiB, or prints anything other than one such object counts as `on_error`: `block` refuses the send, and `warn` is handled like a `warn` answer, with a reason that says what went wrong and quotes nothing the command printed. The failure is also logged on stderr.
+A command that cannot be started, exits with a non-zero code, takes longer than 10 seconds (it is then stopped), prints more than 16 KiB, or prints anything other than one such object counts as `onError`: `block` refuses the send, and `warn` is handled like a `warn` answer, with a reason that says what went wrong and quotes nothing the command printed. The failure is also logged on stderr.
+
+With confirmation turned off, a warning is only logged and the send goes ahead, unless the file sets `hook-warning` to `stop`. An unattended setup should set `onError` to `block` and have its command answer `block` rather than `warn`.
 
 The preflight can only make a send stricter. It runs only for a transaction the policy already allowed, so an `allow` never brings back a send the policy refused, raises a cap or skips the confirmation. With confirmation on it runs twice, once before the form and once after the person approves. A warning is part of what the person approves: if the second run warns about something the form did not show, or blocks, the send is refused and the assistant can ask again. A command should therefore give the same reason for the same transaction. The command runs as the server's user with that user's permissions, and the policy file that names it is protected only by file permissions, like the rest of the policy: keep both out of reach of any agent that can write files.
 

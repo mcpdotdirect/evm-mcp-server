@@ -12,7 +12,7 @@ import { onchainText } from "../core/output.js";
  * of the person who configured it. The answer can only make a send stricter. `allow` changes
  * nothing, `warn` raises the policy's `hook-warning` flag, and `block` refuses the send. Anything
  * else (the command cannot start, exits with a non-zero code, runs out of time, or prints too much
- * or something that is not an answer) counts as the `on_error` the policy file must choose.
+ * or something that is not an answer) counts as the `onError` the policy file must choose.
  *
  * `submit` runs it in both rounds of a confirmation, so it runs twice for one confirmed send.
  */
@@ -87,7 +87,7 @@ export interface CommandLimits {
 
 /**
  * Runs the configured command for one transaction and returns its answer. It never rejects: every
- * failure becomes the configured `on_error` decision, with a reason that says what went wrong and
+ * failure becomes the configured `onError` decision, with a reason that says what went wrong and
  * quotes nothing the command printed.
  */
 export function runCommand(config: PreflightConfig, transaction: PreflightTransaction, limits: CommandLimits = {}): Promise<PreflightResult> {

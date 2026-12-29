@@ -98,7 +98,7 @@ describe("what the command may answer", () => {
   });
 });
 
-describe("a command that fails counts as on_error", () => {
+describe("a command that fails counts as onError", () => {
   // Each case is built when its test runs, once the record file of that test has a name.
   const failures: [string, () => PreflightConfig, RegExp][] = [
     ["a non-zero exit, whatever it printed", () => config("exit"), /exited with an error/],

@@ -823,7 +823,7 @@ describe("a preflight command in the policy", () => {
     expect(await ledger.used(NATIVE_KEY)).toBe(0n);
   });
 
-  test("a command that fails follows on_error: block refuses, warn follows the hook-warning flag", async () => {
+  test("a command that fails follows onError: block refuses, warn follows the hook-warning flag", async () => {
     const blocked = await setup({ policy: withCommand("exit", "block").policy });
     expect((await blocked.call(transfer())).data).toMatchObject({ status: "refused", reason: "The preflight command exited with an error, so the transaction could not be checked" });
     expect(blocked.raw).toHaveLength(0);
