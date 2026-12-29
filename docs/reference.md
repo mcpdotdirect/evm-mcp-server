@@ -95,7 +95,7 @@ const result = await callTool("balances", { chain: "base", owner: "vitalik.eth" 
 console.log(result.summary, result.data);
 ```
 
-For a worked example, run `bun scripts/aave-usdc.ts base <address>` from the checkout after `bun install`. The [script](../scripts/aave-usdc.ts) gets a public Aave V3 reserve snapshot from Bitpont ([Base](https://www.bitpont.com/earn/base/aave/usdc/) or [Ethereum](https://www.bitpont.com/earn/ethereum/aave/usdc/)), then calls `balances` at that block for USDC and its receipt token. Only the network goes to Bitpont. Your RPC provider sees the balance queries. Pool cash is shared liquidity, not a withdrawal quote. Collateral requirements and reserve restrictions still apply. The server does not run this example automatically.
+To reconcile a ledger, run `bun scripts/aave-usdc.ts base <address> <block> 1250000` after `bun install`. Use `base` or `ethereum` and the decimal block number from the ledger. The last argument is the expected total in USDC base units (`1250000` means 1.25 USDC). The [example](../scripts/aave-usdc.ts) reads wallet USDC and Aave V3 USDC receipts together at that block. It subtracts the expected total locally, so a negative `differenceRaw` means the holdings fall short. This measures gross holdings, without accounting for debt or withdrawal limits.
 
 ## Install and connect
 
