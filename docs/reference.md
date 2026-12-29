@@ -71,7 +71,7 @@ npx -p @mcpdotdirect/evm-mcp-server evm-cli read --chain base \
 
 ### Keystores: evm-cli wallet
 
-`evm-cli wallet` makes the keystore files the `keystore` signer opens and stores their passwords in the OS keychain. It asks for every key and password at a hidden prompt (except `import --from-env`, which reads the key, and `EVM_ACCOUNT_INDEX` for a mnemonic, from the environment of the shell it runs in), refuses to run when stdin or stderr is not a terminal (so a secret is never read from a pipe or a flag), and never prints a key or a password. There is no export, so back up a keystore made with `create` together with its password: they are the only copy of the key. Run it as `npx -p @mcpdotdirect/evm-mcp-server@3.0.0 evm-cli wallet <command>`, with the version the server runs. It needs the OS keychain: where there is none, make the keystore with another tool (such as `cast wallet new <folder>`) and give the server its password with `EVM_KEYSTORE_PASSWORD_FILE`.
+`evm-cli wallet` makes the keystore files the `keystore` signer opens and stores their passwords in the OS keychain. It asks for every key and password at a hidden prompt (except `import --from-env`, which reads the key, and `EVM_ACCOUNT_INDEX` for a mnemonic, from the environment of the shell it runs in), refuses to run when stdin or stderr is not a terminal (so a secret is never read from a pipe or a flag), and never prints a key or a password. There is no export, so back up a keystore made with `create` together with its password: they are the only copy of the key. Run it as `npx -p @mcpdotdirect/evm-mcp-server@3.1.0 evm-cli wallet <command>`, with the version the server runs. It needs the OS keychain: where there is none, make the keystore with another tool (such as `cast wallet new <folder>`) and give the server its password with `EVM_KEYSTORE_PASSWORD_FILE`.
 
 ```bash
 evm-cli wallet create                     # a new key
@@ -104,7 +104,7 @@ The server runs with `npx`. Add it to your MCP client's config (`claude_desktop_
   "mcpServers": {
     "evm-mcp-server": {
       "command": "npx",
-      "args": ["-y", "@mcpdotdirect/evm-mcp-server@3.0.0"]
+      "args": ["-y", "@mcpdotdirect/evm-mcp-server@3.1.0"]
     }
   }
 }
@@ -113,10 +113,10 @@ The server runs with `npx`. Add it to your MCP client's config (`claude_desktop_
 With the Claude CLI it is one line:
 
 ```bash
-claude mcp add evm-mcp-server -- npx -y @mcpdotdirect/evm-mcp-server@3.0.0
+claude mcp add evm-mcp-server -- npx -y @mcpdotdirect/evm-mcp-server@3.1.0
 ```
 
-For a client that connects over HTTP, run `npx -y @mcpdotdirect/evm-mcp-server@3.0.0 --http`. It serves stateless Streamable HTTP at `http://127.0.0.1:3001/mcp`, with a health check at `/health`, and binds to localhost only because the transport has no authentication.
+For a client that connects over HTTP, run `npx -y @mcpdotdirect/evm-mcp-server@3.1.0 --http`. It serves stateless Streamable HTTP at `http://127.0.0.1:3001/mcp`, with a health check at `/health`, and binds to localhost only because the transport has no authentication.
 
 Node.js 22 or newer is required. Both transports speak MCP 2026-07-28 and still serve 2025-11-25 clients.
 
