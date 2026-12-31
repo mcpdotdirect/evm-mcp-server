@@ -1,3 +1,11 @@
+## [3.1.1](https://github.com/mcpdotdirect/evm-mcp-server/compare/v3.1.0...v3.1.1) (2026-12-31)
+
+### Bug Fixes
+
+* **signing:** make a refusal over a cap read as a sentence for an unnamed token ([6869c85](https://github.com/mcpdotdirect/evm-mcp-server/commit/6869c85aa791c9f9e7a4bf6d9320e3189aa0a34f))
+* **signing:** stop at startup when the key is not for EVM_SIGNER_ADDRESS ([69dac30](https://github.com/mcpdotdirect/evm-mcp-server/commit/69dac3096ef7cd5533d9b19a220ef2b4c77b275b))
+* **signing:** stop what a preflight command started when it is stopped ([e0a27d8](https://github.com/mcpdotdirect/evm-mcp-server/commit/e0a27d8c61ffdb0d30d4cc15b83332638a5d0fc8))
+
 # [3.1.0](https://github.com/mcpdotdirect/evm-mcp-server/compare/v3.0.0...v3.1.0) (2026-12-29)
 
 ### Bug Fixes

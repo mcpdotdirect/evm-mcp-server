@@ -2,7 +2,7 @@
   "name": "@mcpdotdirect/evm-mcp-server",
   "module": "src/index.ts",
   "type": "module",
-  "version": "3.1.0",
+  "version": "3.1.1",
   "description": "MCP server for reading EVM chains: balances, tokens, transactions, contracts and ENS across hundreds of EVM chains",
   "bin": {
     "evm-mcp-server": "./bin/cli.js",
