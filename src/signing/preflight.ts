@@ -116,15 +116,24 @@ export function runCommand(config: PreflightConfig, transaction: PreflightTransa
     let child: ReturnType<typeof spawn>;
     try {
       // No shell: the program is started directly and each argument reaches it as written.
-      child = spawn(program, args, { shell: false, windowsHide: true, stdio: ["pipe", "pipe", "ignore"], env: commandEnv(limits.env ?? process.env) });
+      // Outside Windows it leads its own process group, so stop() can end what it started too.
+      child = spawn(program, args, { shell: false, windowsHide: true, detached: process.platform !== "win32", stdio: ["pipe", "pipe", "ignore"], env: commandEnv(limits.env ?? process.env) });
     } catch {
       failed("could not be started");
       return;
     }
-    /** Ends a command that is still running. The exit is collected by the runtime, so no process is left behind. */
+    /** Ends a command that is still running, with the rest of its process group (on Windows, the command only). */
     const stop = (what: string) => {
       failed(what);
       child.stdout?.destroy();
+      if (process.platform !== "win32" && child.pid !== undefined) {
+        try {
+          process.kill(-child.pid, "SIGKILL");
+          return;
+        } catch {
+          // The group is gone, or may not be signalled.
+        }
+      }
       child.kill("SIGKILL");
     };
     timer = setTimeout(() => stop(`did not answer within ${Math.ceil(timeoutMs / 1000)} seconds`), timeoutMs);
@@ -136,7 +145,8 @@ export function runCommand(config: PreflightConfig, transaction: PreflightTransa
       if (size > maxOutputBytes) stop("printed more than an answer needs");
       else chunks.push(chunk);
     });
-    child.on("error", () => stop("could not be started"));
+    // Also raised when a kill is refused, so it must not try to stop the command again.
+    child.on("error", () => failed("could not be started"));
     child.on("close", (code) => {
       if (code !== 0) return failed("exited with an error");
       const answer = parseAnswer(Buffer.concat(chunks).toString("utf8"));

@@ -2,7 +2,8 @@
  * The preflight command, run for real: a small script stands in for it, started by the same
  * runtime that runs the tests, so every case here crosses a process boundary on any platform.
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { ChildProcess } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -28,7 +29,7 @@ afterEach(() => {
 const command = (mode: string, ...rest: string[]): string[] => [process.execPath, SCRIPT, mode, record, ...rest];
 const config = (mode: string, onError: PreflightConfig["onError"] = "block", ...rest: string[]): PreflightConfig => ({ command: command(mode, ...rest), onError });
 const run = (settings: PreflightConfig, limits: Parameters<typeof runCommand>[2] = {}) => runCommand(settings, TX, { log: (line) => logged.push(line), ...limits });
-const recorded = () => JSON.parse(readFileSync(record, "utf8")) as { pid: number; args: string[]; env: string[]; input?: string };
+const recorded = () => JSON.parse(readFileSync(record, "utf8")) as { pid: number; childPid?: number; args: string[]; env: string[]; input?: string };
 const alive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
@@ -148,6 +149,34 @@ describe("a command that fails counts as onError", () => {
     const { pid } = recorded();
     for (let waited = 0; alive(pid) && waited < 5000; waited += 50) await new Promise((done) => setTimeout(done, 50));
     expect(alive(pid)).toBe(false);
+  }, 20_000);
+
+  test.skipIf(process.platform === "win32")("a process the command started is stopped with it", async () => {
+    expect((await run(config("hang-with-child"), { timeoutMs: 3000 })).decision).toBe("block");
+    const child = Number(recorded().childPid);
+    expect(child).toBeGreaterThan(0);
+    for (let waited = 0; alive(child) && waited < 5000; waited += 50) await new Promise((done) => setTimeout(done, 50));
+    expect(alive(child)).toBe(false);
+  }, 20_000);
+
+  test("a command that may not be killed still gives one answer", async () => {
+    const refused = () => Object.assign(new Error("kill EPERM"), { code: "EPERM" });
+    const group = spyOn(process, "kill").mockImplementation(() => { throw refused(); });
+    let kills = 0;
+    const direct = spyOn(ChildProcess.prototype, "kill").mockImplementation(function (this: ChildProcess) {
+      // As node does when the system refuses the signal. The bound keeps a loop from hiding as a stack overflow.
+      if (++kills < 5) this.emit("error", refused());
+      return false;
+    });
+    try {
+      expect((await run(config("hang"), { timeoutMs: 1500 })).decision).toBe("block");
+      expect(kills).toBe(1);
+      expect(logged).toHaveLength(1);
+    } finally {
+      group.mockRestore();
+      direct.mockRestore();
+      if (existsSync(record)) process.kill(recorded().pid, "SIGKILL");
+    }
   }, 20_000);
 });
 
