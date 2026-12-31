@@ -269,7 +269,7 @@ export function createLedger(options: LedgerOptions): Ledger {
     return {
       ok: false,
       kind: "window",
-      reason: `The ${name} limit is ${formatScaled(limit)} per 24 hours, and ${formatScaled(spent)} is already spent, so ${formatScaled(wanted)} more does not fit`,
+      reason: `The limit is ${formatScaled(limit)} per 24 hours for ${name}, and ${formatScaled(spent)} is already spent, so ${formatScaled(wanted)} more does not fit`,
       next: "Wait until some of it leaves the 24-hour window, send less, or send it from your own wallet with prepare",
     };
   }

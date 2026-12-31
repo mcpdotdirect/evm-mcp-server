@@ -227,7 +227,7 @@ export function check(policy: Policy, proposal: Proposal): Verdict {
   for (const [key, { asset, cap, amount }] of spend) {
     if (amount > cap.perTx) {
       return refuse(
-        `The ${asset.label} limit is ${formatScaled(cap.perTx)} per transaction, and this would spend ${formatScaled(amount)}`,
+        `The limit is ${formatScaled(cap.perTx)} per transaction for ${asset.label}, and this would spend ${formatScaled(amount)}`,
         "Send a smaller amount, raise the limit in your policy, or send it from your own wallet with prepare",
       );
     }
