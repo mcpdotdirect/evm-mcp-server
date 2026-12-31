@@ -1,92 +1,70 @@
 # evm-mcp-server v3 design
 
-v3 keeps what v2 is, one MCP server that lets any agent or chat app read and act on EVM chains, and rebuilds it for the people who use it today. It is a semver-major release: work lands on the `v3` branch, release candidates go to npm's `next` tag, and `3.0.0` ships from `main`.
+v3 is one MCP server that lets any agent or chat app read EVM chains, prepare transactions and, when its owner sets it up to, sign a small set of them. This document describes the design as of 3.1.1 and the reasons behind it. What is planned but not in 3.1.1 is in [Planned](#planned), and nowhere else. The [developer reference](reference.md) has every setting and the exact behavior; [ux.md](ux.md) has the design of the plain-language output.
 
-## Who it's for and what they do
+## Who it's for
 
-v2 has 381 stars, 103 forks and 384 npm downloads in November 2026 (837 at the July peak), near `@bnb-chain/mcp` (930) and below `@alchemy/mcp-server` (2,332).
-
-**Chat-app users** add it to Claude Desktop, Claude Code, Cursor or VS Code and ask plain questions: what does this wallet hold, what happened in this transaction, what does this contract return, who is `vitalik.eth`, send 50 USDC to this address. ChatGPT and claude.ai only add remote servers, so they cannot use v2 today. **Developers wiring agents** fork it for one chain (Sei, Flow, Swan, Lumia) or to plug in their own RPC provider. In the backlog, twelve issues and PRs ask for more chains, four for key handling, three fix HTTP, one adds an RPC provider and one asks for a check before broadcast. Competitors are hosted and keyed (Alchemy, thirdweb), and differ on sending: BNB Chain's server asks for a confirmation token, while Coinbase AgentKit says it enforces no approval or spend cap.
+**Chat-app users** add it to an MCP client and ask plain questions: what does this wallet hold, what happened in this transaction, what does this contract return, who is `vitalik.eth`, send 50 USDC to this address. **Developers wiring agents** point it at their own chain or RPC provider, call it from a shell, or import its tools as a library.
 
 ## An MCP server first
 
-The MCP server is the product. Install stays one command, `npx -y @mcpdotdirect/evm-mcp-server`, with no keys required, plus a `.mcpb` bundle for Claude Desktop, and the README gives copy-paste config for Claude Desktop, Claude Code (`claude mcp add`), Cursor, VS Code and Windsurf. Read-only v2 client configs keep working; what breaks is listed under the launch plan.
+The MCP server is the product. Install is one command, `npx -y @mcpdotdirect/evm-mcp-server`, with no keys required.
 
-It stays one npm package with internal modules: `src/core` holds every tool as a function with Zod schemas and transport-neutral hints (read-only, destructive, idempotent), `src/mcp` registers them, and `src/cli` wraps the same functions for agents with a shell and for tests. The package exports `./core` for library users and ships two binaries.
+It is one npm package with internal modules. `src/core` holds every read tool and `prepare` as functions with Zod schemas and transport-neutral hints (read-only, destructive, idempotent), `src/mcp` registers them and adds `submit`, `src/signing` holds the signers, the policy, the spend ledger and the preflight command, and `src/cli` wraps the core functions for agents with a shell. The package exports `./core` for library users and ships two binaries, `evm-mcp-server` and `evm-cli`.
 
-The server speaks MCP 2026-07-28 and still serves 2025-11-25 clients through SDK v2's dual-era stdio. The optional HTTP transport is stateless, as 2026-07-28 requires: the SDK's `createMcpHandler` behind `@modelcontextprotocol/node`'s `toNodeHandler` on `node:http`. It validates Host and Origin on every request and exits at startup if `MCP_HOST` or an allowed host is not loopback. In 3.0, HTTP serves local clients only; remote serving waits for 3.1.
+The server speaks MCP 2026-07-28 and still serves 2025-11-25 clients. The optional HTTP transport is stateless, as 2026-07-28 requires. It has no authentication, so it serves local clients only: it validates Host and Origin on every request, exits at startup if `MCP_HOST` or an allowed host is not loopback, and never signs.
 
-**A hosted read-only endpoint** would reach ChatGPT and claude.ai users with the read tools and `prepare`, anonymous and rate-limited. A paid RPC plan and explorer key dominate the cost, an estimated $60 to $250 a month at a few hundred thousand requests, plus watching for abuse. It lands in **3.1**, which adds bearer authentication for the server and an explicit flag for a public address that only serves the read-only toolset.
+## The tools
 
-## What v3 does better
+Nine tools answer in a few lines of plain language with structured data behind them.
 
-Each of v2's 25 tools maps to one of ten 3.0 tools, which answer in a few lines of plain language with structured data behind them.
-
-| v3 tool | what a user gets | replaces from v2 |
+| tool | what a user gets | replaces from v2 |
 |---|---|---|
-| `balances` | for an owner, native and ERC-20 balances across chains with USD values, and allowances; for a token contract and id, the NFT's owner, metadata or ERC-1155 balance | `get_balance`, `get_token_balance`, `get_allowance`, `get_nft_info`, `get_erc1155_balance` |
-| `token` | a token's name, symbol, decimals, supply, price and verification | new |
-| `explain_tx` | who called what, tokens moved, approvals changed, fee in native and USD, why it reverted, or that it is still pending so the agent can ask again | `get_transaction`, `get_transaction_receipt`, `wait_for_transaction` |
-| `inspect` | wallet, contract or delegated wallet, ENS both ways, proxy kind and implementation (Diamond facets too), verified or not, and for a contract who controls it, whether it was upgraded recently (five events shown at most) and what its timelock has queued (relevant pending operations first, then up to 20 others) | `resolve_ens_name`, `lookup_ens_address` |
-| `read` | view calls by name or signature with the ABI fetched (per selector on Diamonds), through Multicall3 where the chain has it | `read_contract`, `multicall` |
-| `source` | verified source and ABI from Etherscan V2, Sourcify's v2 API or Blockscout | `get_contract_abi` |
-| `chains` | supported chains, head block, gas price, a block by number, and the signing address when signing is on (stdio only) | `get_chain_info`, `get_supported_networks`, `get_gas_price`, `get_latest_block`, `get_block`, `get_wallet_address` |
-| `prepare` | a transfer, approval or call simulated at real fees, its effect, who controls each contract it calls or approves and what changed there recently, and the unsigned transaction | the preparation half of the four write tools |
-| `submit` (opt-in) | send a prepared transaction once the human confirms, wait a bounded time and explain the receipt, or return the hash as pending | `transfer_native`, `transfer_erc20`, `approve_token_spending`, `write_contract` |
-| `sign` (opt-in) | sign a decoded message or EIP-712 payload that policy allows and the human confirms | `sign_message`, `sign_typed_data` |
+| `balances` | on one chain, an owner's native balance and the balances and allowances of the ERC-20 tokens the caller names; for a token contract and id, the NFT's owner, metadata URI or ERC-1155 balance | `get_balance`, `get_token_balance`, `get_allowance`, `get_nft_info`, `get_erc1155_balance` |
+| `token` | an ERC-20's name, symbol, decimals, supply, whether it is on the bundled known-token list, and whether its code is published | new |
+| `explain_tx` | who called what, tokens moved, approvals changed, the fee, why it reverted, or that it is still pending so the agent can ask again | `get_transaction`, `get_transaction_receipt`, `wait_for_transaction` |
+| `inspect` | wallet, contract or delegated wallet (EIP-7702), its ENS name, proxy kind and implementation (Diamond facets too), the proxy's admin slot, and whether its code is published | `resolve_ens_name`, `lookup_ens_address` |
+| `read` | view calls by name or signature with the ABI fetched, through Multicall3 where the chain has it | `read_contract`, `multicall` |
+| `source` | verified source and ABI from Etherscan V2, Sourcify or Blockscout | `get_contract_abi` |
+| `chains` | supported chains, head block, gas price, a block by number, hash or tag, and the signing account and policy when signing is on | `get_chain_info`, `get_supported_networks`, `get_gas_price`, `get_latest_block`, `get_block`, `get_wallet_address` |
+| `prepare` | an unsigned transfer, approval or contract call, its risks first, and four ways to hand it to a wallet | the preparation half of the four write tools |
+| `submit` (opt-in) | one transfer or ERC-20 approval, signed and sent once the policy allows it and the person approves it, then its receipt or its hash as pending | `transfer_native`, `transfer_erc20`, `approve_token_spending` |
 
-`bisect` (the first block where a view call's result changes, and the transactions there), `decode`, `storage` and `logs` follow in 3.1 as advanced tools; the live-deployment finder stays an internal script. Three v2 prompts stay as slash-command entry points for chat users (`analyze_wallet`, `diagnose_transaction` and `explore_contract`, rewritten onto the new tools) and the other seven are cut.
+v2's `write_contract`, `sign_message` and `sign_typed_data` have no replacement that signs: `prepare` builds the contract call for a person's own wallet, and nothing signs a message.
 
-New capabilities, ranked by demand against effort:
+Three prompts serve as slash-command entry points for chat users (`analyze_wallet`, `diagnose_transaction` and `explore_contract`), and the `evm://networks` resource lists the supported networks.
 
-| capability | demand signal | effort | release |
-|---|---|---|---|
-| every chain viem ships, plus a chains file | 12 backlog items, single-chain forks | small (phase 1) | 3.0 |
-| your own RPC per chain | an Alchemy PR, a QuickNode fork | small (phase 1) | 3.0 |
-| safe sending with confirmation and spend caps | BNB's preview flow, AgentKit's stated gap, #43 | medium | 3.1 |
-| portfolio across chains with prices | Alchemy, thirdweb, GOAT | medium | 3.0 |
-| plain-language transaction explanations | v2's most involved prompt, competitors | medium | 3.0 |
-| gas estimates with USD cost | v2's gas tool, every send | small | 3.0 |
-| transaction history for an address | competitors | medium, needs an explorer key | 3.1 |
-| hosted read-only endpoint | Alchemy and thirdweb are hosted, #31 | medium plus running cost | 3.1 |
-| batched calls (EIP-5792 `wallet_sendCalls`) and contract deploys from bytecode or a Foundry artifact | users deploying through the server; 3.0 prepares one call at a time | medium | 3.2 |
-| swap and bridge quotes | thirdweb, GOAT | large, with liability | 3.2 at the earliest, quotes before execution |
-
-Prices come from DefiLlama's keyless coins API, batched and cached; a price below DefiLlama's 0.8 confidence score, or none at all, is reported as missing. Without keys, `balances` checks curated token lists for the 15 busiest chains, plus Blockscout's keyless API where an instance exists. An Etherscan key adds tokens from the address's transfer history (`tokentx`), on the chains its free plan covers, which exclude Base, BNB Chain, OP, Avalanche, Gnosis and HyperEVM. Each result names its method, says when the list may be incomplete, and returns the chains that answered when others time out.
+The server gives no prices or USD values, and it cannot search a wallet for tokens the caller has not named.
 
 ## Sending safely
 
-Sending returns in 3.1 because users rely on it; 3.0 ships `prepare` only. Every rule below lives in `src/core`, so no adapter can skip it.
+`prepare` needs no key and is the default. It asks the node for a gas estimate at the chain's current fees, refuses a gas price of 0, and hands the transaction off four ways: an EIP-681 link a wallet opens, a Safe Transaction Builder batch file, a `cast send` command and the raw fields. The estimate shows whether the call would fail at the latest block. It is not a simulation of effects, and the server never presents it as proof that a transaction is safe. Risky calls are recognised from the calldata (unlimited approvals, `setApprovalForAll`, permits, `upgradeTo`, `transferOwnership`, Safe module changes) and lead the summary. An unlimited approval is refused unless the caller passes `confirmUnlimited: true`.
 
-`prepare` needs no key and is the default. It simulates at the target block's real fees, refuses gas price 0, and hands the transaction off four ways: an EIP-681 link a wallet opens, a Safe Transaction Builder batch file, a `cast send` command and the raw fields. Coverage depends on the endpoint. `eth_simulateV1` with `traceTransfers` returns every log plus native transfers but no inner call tree; `debug_traceCall` with the call tracer returns the call tree, delegatecalls included, and its logs; neither shows a storage write that emits no event. Logs are decoded for transfers, `Approval` and `ApprovalForAll`, calls are named by selector (`upgradeTo`, `transferOwnership`, Safe owner and module changes), and an unlimited approval or `setApprovalForAll` is flagged first. It also runs the [control checks](#control-checks-and-a-preflight-hook) and ranks their flags after those. With neither method, `prepare` says the transaction was not simulated.
+With `EVM_REVIEW_PAGE` set, `prepare` can also return a link to a page on the local machine where the person reviews the transaction and signs in a browser wallet. The page signs nothing itself.
 
-`submit` sends only a transaction whose every effect is classified. With `eth_simulateV1` alone, that covers direct native and ERC-20 transfers and approvals; any other contract call needs `debug_traceCall`. A selector counts as known when the verified ABI of the called contract, or of its implementation, resolves it; an unknown selector anywhere in the call tree refuses. A delegatecall is allowed only from a listed contract to its current implementation (EIP-1967 including beacons, EIP-1822, EIP-1167 clones, Safe singletons and Diamond facets), which the confirmation shows with its verification status. It re-simulates before sending and refuses if the effect changed or could not be simulated. State can still change before inclusion, and the caps bound that.
+`submit` signs only what the server can describe in full: a native transfer, an ERC-20 transfer or an ERC-20 approval. It refuses any other contract call under every policy, `off` included, and any transaction whose gas estimate fails. It exists only in the MCP server over stdio, and only when a signer is configured (see [Wallet access](#wallet-access)). HTTP is excluded, and so is the CLI, where an agent with a shell can drive a pseudo-terminal and answer its own prompt.
 
-`submit` and `sign` exist only in the MCP server over stdio. HTTP is excluded, and so is the CLI, where an agent with a shell can drive a pseudo-terminal and answer its own prompt. They register only when a signer is configured (see [Wallet access](#wallet-access)), which also decides where the key lives and which policy preset applies. Under the `strict` preset or a policy file, the policy fails closed:
+Under `standard` and `strict`, the policy checks each send as follows:
 
-- destinations come from an allowlist;
-- every asset, native currency included, needs a cap per transaction and per rolling 24 hours in its own units, never USD, so a missing price cannot open it;
-- fees come from the chain, an agent cannot raise them past twice the current estimate, and the maximum fee (`gas` times `maxFeePerGas`) counts against the native cap;
-- approvals, EIP-2612 permits and every Permit2 grant (`PermitSingle`, `PermitBatch`, `PermitTransferFrom`, `PermitBatchTransferFrom`) count against the caps and go only to listed spenders, so an unlimited approval or `setApprovalForAll` refuses;
-- caps apply to the simulated effect of every call, so an allowlisted contract that would move an uncapped asset is refused;
-- typed data needs a listed verifying contract and chain id;
-- `personal_sign` is off unless the policy turns it on, optionally limited to listed sign-in domains.
+- every asset that moves, native currency included, needs a cap per transaction and per rolling 24 hours in its own units, never USD, so a missing price cannot open it;
+- the maximum fee (gas times the highest fee per gas) counts against the native cap, and the fee per gas cannot pass twice the current estimate;
+- an approval counts against the cap of the token it approves, so an unlimited one never fits;
+- recipients come from an allowlist and approval spenders from a separate one, always under `strict`, and under `standard` when the policy file gives the list;
+- a risk flag stops the send or is shown in the form, as the preset or the policy file sets it.
 
-The file also holds the settings for the [control checks and the preflight hook](#control-checks-and-a-preflight-hook).
+A symbol in the caps covers only native currency and tokens on the bundled known list. Any other token, whatever symbol it reports, needs a cap keyed `<chainId>:<address>` in a policy file.
 
-Spending is recorded as timestamped entries in a local ledger file that parallel servers share, and the rolling window sums them. A send takes the lock, debits the ledger, releases the lock and only then broadcasts. The debit comes back, under the lock again, only when the node explicitly rejects the transaction; a timeout or an unclear reply counts as accepted. `sign` debits a permit before returning the signature and never refunds it. The lock records its process id and expires, so a crashed server cannot wedge it. Deleting the ledger resets the window. The policy stops a prompt-injected agent only if that agent cannot write the policy or ledger and cannot read the client config holding the key; the README says to keep them outside any agent's file access and fund the key with no more than the caps.
+Spending is recorded as timestamped entries in a local ledger file that every server the user runs shares, one window per asset per chain. A send takes the lock, debits the ledger, releases the lock and only then signs and broadcasts. The debit comes back only when signing fails or the node clearly rejects the transaction. An unclear reply or none at all keeps the debit and returns `DELIVERY_UNKNOWN` with the hash the transaction would have, so the agent looks that hash up instead of sending again. The lock records its process id and expires, so a crashed server cannot wedge it. The ledger is never pruned.
 
-Confirmation uses MCP's multi round-trip pattern for both `submit` and `sign`. Before asking, the tool checks that the client declared form elicitation, since the SDK otherwise fails the call with `-32021` and the handoff would be lost. A client without it, a human who declines or cancels, and a reply with no form all get a refusal carrying `prepare`'s handoff, so the human can sign in their own wallet. Otherwise the tool returns `input_required` with a form showing the effect, highest-risk item first and short enough not to be truncated, and a single-use code the human types back. The request state is HMAC-sealed, bound to that operation, single-use and valid for five minutes (PR #40's codec). Its digest is extended beyond #40's tool name and arguments to the first round's effect, resolved addresses and fee bounds, so the second round can tell whether anything changed. A preflight command runs before the form and again with the re-simulation in the second round. The sealed state also carries the control flags and the command's decision (not its reason) the human saw, and a second round whose own are stricter refuses and asks again. Its key and nonces live in the process, which fits stdio. For 2025-11-25 clients the SDK's internal legacy shim (`LegacyInputRequiredShim` in `@modelcontextprotocol/server` 2.4.0, not exported) sends the same form as `elicitation/create`. A client that auto-accepts forms defeats this step, which is why the `standard` preset still enforces caps and risk stops. Claude Code and VS Code's Copilot document form elicitation; Claude Desktop, Cursor and Windsurf are tested in phase 2 and the README lists the result. Once broadcast, a receipt wait that times out returns success with the hash and a pending status, never an error an agent might answer by sending again.
+Confirmation uses MCP's multi round-trip pattern. The tool returns a form with the network, the amount, every address the transaction names in full, the most the fee can come to and any warning, and the person types back a single-use code. The request state is sealed, single-use and valid for five minutes, and it is bound to what the person saw: the transaction, the fee ceiling and a preflight warning, its wording included. If the transaction or the warning has changed when the person approves, or the fee has risen past that ceiling, the server refuses and the agent can ask again. A client that cannot show a form, a person who declines or closes it, and a wrong code all end in a refusal with nothing signed. A client that answers forms by itself defeats this step, which is why the caps and risk stops still apply after it.
 
-`sign` decodes every payload and refuses unlisted domains, domains without a chain id, Seaport orders, `SafeTx` payloads, `personal_sign` unless the policy enables it and always for a 32-byte hash, EIP-7702 authorizations, and Permit or Permit2 grants above a cap or to an unlisted spender.
-
-The six v2 signing tools, which act without confirmation, leave the `v3` branch in phase 1. v2 users keep them on `main` until `3.0.0` is released.
+Once broadcast, a send that is not mined within about 30 seconds returns its hash and a pending status, never an error an agent might answer by sending again.
 
 ## Wallet access
 
 v2 asks for a raw private key in the client config, and today's agent incidents show why that is the weakest place for one. In May 2026 a reply crafted for an agent made Bankr's trading bot move between $150,000 and $200,000 (reports differ) from a wallet tied to an AI assistant on X, without any key leaking ([Cointelegraph](https://cointelegraph.com/news/grok-bankr-wallet-free-nft-prompt-injection)); a measurement of paid and free LLM API routers found some injecting tool calls, and one drained a test key ([arXiv 2604.08407](https://arxiv.org/abs/2604.08407)); and once an EOA signs an EIP-7702 authorization to a sweeper contract, every later deposit is swept ([arXiv 2512.12174](https://arxiv.org/abs/2512.12174)). Current practice gives three answers: keep the key where the agent cannot read it, enforce limits outside the model, and put a human or an onchain rule in front of anything unusual.
 
-v3 follows that while leaving every safeguard as the user's choice. Before any signer is configured the server is prepare-only, since signing needs a key anyway. Once a user configures one, they pick where the key lives and how much the server checks, from documented presets down to a plain `off` that signs whatever the agent asks. Nobody is pushed onto a hosted service or a smart account.
+v3 follows that while leaving every safeguard as the user's choice. Before a signer is configured the server only prepares. Once a user configures one, they pick where the key lives and how much the server checks, from documented presets down to a plain `off`. Nobody is pushed onto a hosted service or a smart account.
 
 ### What the field ships
 
@@ -98,124 +76,95 @@ v3 follows that while leaving every safeguard as the user's choice. Before any s
 
 ### One signer interface
 
-A signer is a viem account behind a small interface: `address()`, `signTransaction(tx)`, `signTypedData(data)` and `signMessage(message)`, the last two optional so `sign` refuses cleanly on a backend without them, and `describe()` for the `chains` tool and the confirmation form. `submit` and `sign` call it only after policy and confirmation pass, so every backend gets the same checks. The `safe` and `session` backends do not sign the prepared call itself but wrap it (`execTransactionWithRole`, an allowance transfer, a user operation for a bundler), so in 3.2 the interface gains an `execute(prepared)` step and the policy and simulation run on the inner call before it is wrapped. Signing is opt-in: `EVM_SIGNER` picks the backend, and a key in the environment does nothing until it is set:
+A signer is a small interface over an account: `address()`, `signTransaction(tx)`, `describe()` for the `chains` tool and the confirmation form, `backend`, and an optional `verify()` that a remote signer uses at startup to prove the service holds the key. `submit` calls it only after the policy and the confirmation pass, so every backend gets the same checks. Signing is opt-in: `EVM_SIGNER` picks the backend, and a key in the environment does nothing until it is set.
 
-| `EVM_SIGNER` | where the key lives | ships |
+| `EVM_SIGNER` | where the key lives | settings |
 |---|---|---|
-| unset | nowhere: `prepare` only, the default | 3.0 |
-| `keystore` | an encrypted Web3 Secret Storage file, the format geth and `cast wallet import` write, with its password in the OS keychain (macOS Keychain, Secret Service, Windows Credential Manager, through an optional prebuilt native dependency) or, weaker, a password file | 3.1 |
-| `env` | `EVM_PRIVATE_KEY` or `EVM_MNEMONIC` in the client config, as in v2 | 3.1 |
-| `remote` | a remote signer at `EVM_SIGNER_URL`: Web3Signer's `eth_sign*` methods (local, KMS or Vault keys) or Clef's `account_sign*` API, two small adapters | 3.1 |
-| `ledger` | a Ledger device over USB, whose screen is a second confirmation | 3.2 |
-| `safe` | an agent key that is a Safe Allowance Module delegate or holds a Roles Modifier role, so the Safe enforces the caps onchain | 3.2 |
-| `session` | an ERC-7579 session key on a smart account or a 7702-delegated EOA, granted through ERC-7715 once it is final | 3.3 |
-| `adapter:<package>` | a hosted wallet service through an adapter package the user installs, which keeps the provider's SDK out of the core | interface in 3.2, adapters as they come |
+| unset | nowhere: the server only prepares, the default | none |
+| `keystore` | an encrypted Web3 Secret Storage file, the format geth and `cast wallet import` write, with its password in the OS keychain (macOS Keychain, Secret Service, Windows Credential Manager, through an optional native dependency) or, weaker, in a password file | `EVM_KEYSTORE_FILE`, `EVM_KEYSTORE_PASSWORD_FILE`, `EVM_SIGNER_ADDRESS` |
+| `env` | the client config, as in v2 | `EVM_PRIVATE_KEY`, or `EVM_MNEMONIC` with `EVM_ACCOUNT_INDEX`; optionally `EVM_SIGNER_ADDRESS` |
+| `remote` | a remote signer: Web3Signer's `eth_sign*` methods (local, KMS or Vault keys) or Clef's `account_sign*` API, two small adapters | `EVM_SIGNER_URL`, `EVM_SIGNER_ADDRESS`, `EVM_SIGNER_PROTOCOL` |
 
-`evm-cli wallet` creates and imports keystores, stores the password in the keychain and prints the client config. The server never takes a key, password or mnemonic through a tool or an elicitation form. The `session` backend generates its key locally with the keystore backend, so the agent key stays out of the client config there too.
+The server checks its signer at startup and refuses to start when it cannot use it, or when `EVM_SIGNER_ADDRESS` names a different account from the key's. A transaction that comes back from a remote signer is compared with the one the server asked for (signer, type, chain, nonce, recipient, amount, data, gas and fees) before it is sent.
+
+`evm-cli wallet` creates and imports keystores, stores the password in the keychain and prints the client config. The server never takes a key, password or mnemonic through a tool or an elicitation form.
 
 ### Policy presets
 
-`EVM_SIGNING_POLICY` takes a preset or a path to a policy file; a configured signer without it gets `standard`. The policy file fields are the ones listed under [Sending safely](#sending-safely), and a file can start from a preset and override fields.
+`EVM_SIGNING_POLICY` takes a preset or the absolute path of a policy file; a configured signer without it gets `standard`. A file starts from the preset named in `extends`, or from `standard`, and may set `allow`, `spenders`, `caps`, `confirm`, `flags` and `preflight`. An unknown field is refused at startup.
 
-- **`strict`**: destination allowlist and per-asset caps required, every simulated effect classified, every risk flag from `prepare` a hard stop, the control flags and a preflight command's warning included, confirmation on every send and signature. A client without form elicitation gets the handoff instead.
-- **`standard`**: any destination, but every asset the simulation shows moving, native currency included, needs a cap per transaction and per 24 hours, set in `EVM_SIGNING_CAPS` (for example `ETH:0.05/0.2,USDC:100/500`) or a policy file, and an uncapped asset refuses; simulation must succeed; `prepare`'s high-risk flags refuse (unlimited approvals, `setApprovalForAll`, ownership, upgrade and Safe module changes, EIP-7702 authorizations, Permit2 grants above the cap); the control flags and a preflight command's warning show in the confirmation form without refusing; confirmation on each send, with the handoff for a client without form elicitation. `sign` applies the refusals under [Sending safely](#sending-safely) that need no allowlist (Seaport, `SafeTx`, raw hashes, EIP-7702 authorizations, permits above a cap) and confirms every signature. `EVM_SIGNING_CONFIRM=never` turns confirmation off for an unattended agent that relies on caps alone, and such an agent sets the control flags and a preflight command's warning to stop in a policy file, since no one reads a warning.
-- **`off`**: no allowlist, caps, simulation, risk stops or confirmation. The server signs what the agent asks and still redacts secrets. It is one explicit setting, logs a warning to stderr at startup, and `chains` reports it so the agent and user can see it. A preflight command named in a file that starts from `off` still runs.
+- **`strict`**: both allowlists and per-asset caps required, every risk flag and a preflight command's warning a hard stop, confirmation on every send. A file cannot loosen any of this.
+- **`standard`**: any destination unless the file lists some, a cap for every asset that moves, set in `EVM_SIGNING_CAPS` (for example `ETH:0.05/0.2,USDC:100/500`) or a policy file, the high-risk flags refused, a preflight command's warning shown in the form without refusing, and confirmation on each send. `EVM_SIGNING_CONFIRM=never` turns confirmation off for an unattended agent that relies on caps alone.
+- **`off`**: no allowlist, caps, fee ceiling, risk stops or confirmation, unless `EVM_SIGNING_CONFIRM=always` asks for it. The server still refuses contract calls and transactions that would fail, and still redacts secrets. It logs a warning at startup, and `chains` reports the policy so the agent and user can see it. A file that starts from `off` may set only `confirm`.
 
-Remote and hosted signers can run their own rules on top (Clef rules, a provider's policy engine), and onchain backends enforce theirs whatever the server is told. The README sets out the trade-off plainly: the server's policy protects against a misled agent, while only a key held elsewhere or an onchain limit protects against a compromised host.
+Remote signers can run their own rules on top (Clef rules, for example), whatever the server is told. The server's policy protects against a misled agent, while only a key held elsewhere with its own limits protects against a compromised host.
 
-### Approvals
+### The preflight command
 
-Confirmation keeps the form-elicitation flow under [Sending safely](#sending-safely). When the user would rather sign in their own wallet, or the client has no form elicitation, the refusal carries `prepare`'s handoff (EIP-681 link, Safe batch, `cast` command), which the user opens in their own wallet. A hardware wallet's screen counts as a second confirmation, never as a replacement for the policy.
+Outside data, such as scam lists, comes from an opt-in local command that runs before `submit` signs (#43). The policy file names one `command`, an argument list run without a shell, and `onError`:
 
-### Threat model
+```json
+{ "extends": "standard", "preflight": { "command": ["/usr/local/bin/check-transaction"], "onError": "block" } }
+```
+
+For a send the policy already allows, the server writes `{chain_id, to, value, data}` to the command's standard input (`value` a decimal wei string) and reads back a `decision` of `allow`, `warn` or `block` with a `reason`. `onError` (`warn` or `block`) is required and covers a command that fails to start, exits non-zero, runs past 10 seconds, prints over 16 KiB or prints anything but the answer. `preflight` has no other field. The command inherits a fixed list of environment variables (`PATH`, home and temporary folders, locale, proxy and certificate settings), so no key or RPC URL reaches it. There is no `url` mode: a service sits behind a command the user picked.
+
+The command can only make a send stricter: `allow` lifts no refusal, `warn` raises the `hook-warning` flag, `block` refuses. With confirmation on it runs twice, before the form and after the person approves, so it gives the same reason for the same transaction. It runs for `submit` only.
+
+`warn` lets the send continue under `standard`, so an unattended agent sets `hook-warning` to `stop` in the policy file, or has its command answer `block`. A command that could check only part of a transaction answers `warn` and says in `reason` what it did not check, because an `allow` is not shown to anyone and would read as a complete check.
+
+## Threat model
 
 **Prompt injection** is the main risk: onchain text, web pages and tool results can steer the agent. The server treats every tool call as untrusted and enforces the policy and confirmation itself, never trusting what the agent says a transaction does. Under `off` this protection is gone by the user's choice.
 
-**Log and prompt leakage.** Keys never appear in tool results, errors or logs, the redaction under [How every result reads](#how-every-result-reads) covers every secret variable, and `keystore`, `remote` and onchain backends keep the key out of the client config that agents with file access can read. That protects against an agent that can read files, not one with a shell, which can query the keychain; a keystore password file is as exposed as a plaintext key.
+**An agent that can write files** can edit the policy file, turn confirmation off or delete the ledger, which resets the 24-hour window. Both files stay out of any agent's reach, and a signing key holds no more than its caps.
 
-**A compromised host** can read the keystore and its password, edit the policy file and ledger, and forge confirmations. Only `remote` with a signer that enforces its own rules, a hosted service, or the `safe` and `session` backends bound the loss there, which is why the README recommends them for unattended agents and recommends funding any local key with no more than its caps.
+**Log and prompt leakage.** Keys never appear in tool results, errors or logs, and `keystore` and `remote` keep the key out of the client config that agents with file access can read. That protects against an agent that can read files, not one with a shell, which can query the keychain. A keystore password file is as exposed as a plaintext key.
 
-**A hostile adapter.** An `adapter:` package runs in the server process next to every secret, so it is trusted code: the server loads only an exact name and pinned version from the user's own config, never one an agent or tool argument names.
+**A compromised host** can read the keystore and its password, edit the policy file and ledger, and forge confirmations. Only `remote`, with a signer that enforces its own rules, bounds the loss there.
 
-**Malicious delegation.** `sign` refuses EIP-7702 authorizations under every preset but `off`, and `inspect` reports when a wallet is already delegated and to what.
+**Malicious delegation.** `inspect` reports when a wallet is already delegated (EIP-7702) and to what, and no tool signs an authorization.
 
-**Contracts that mislead the checks.** The [control checks](#control-checks-and-a-preflight-hook) read what contracts say about themselves. One built to mislead can answer like a timelock with a long delay and run changes at once, or never emit the events the checks read. The Safe class is anchored to known deployments (a proxy whose singleton `submit` recognises, answering `getThreshold()` and `getOwners()`), but the timelock class goes by interface (OpenZeppelin's `getMinDelay()` and role constants, Compound's `delay()` and `GRACE_PERIOD()`), so the summary words it as what the contract reports ("a minimum delay of 2 days") and an unrecognised controller is flagged with its address for the agent to `inspect`, never guessed. A flag names the controller, not its powers, which depend on the contract. Roles (AccessControl) are not read, so a contract run by roles reads as "no admin or owner found", never as uncontrolled. The checks make an unnoticed weak setup less likely and do not prove a contract safe; under `strict`, the allowlist is the stronger answer.
+**Contracts under someone's control.** `inspect` reports a proxy and its admin slot, not who holds the admin key, whether the contract was upgraded recently or what a timelock has queued. A person or a preflight command has to check those.
 
-**A hostile or slow preflight command.** The [command](#an-opt-in-preflight-hook) is trusted code the user chose, like an adapter, and it runs with their rights, so the design limits what it can do to a send, not to the machine. It sees the four transaction fields, with calldata on standard input and never in arguments, and none of the server's secrets. A command that always allows weakens nothing, and one that always blocks denies service but spends nothing. A command that hangs is killed with its process group at its timeout, and since it never runs under the ledger lock it cannot wedge other servers' sends; one runs at a time. Its reason is outside text, so it is cleaned like onchain text and shown labelled as the hook's, and an `allow`'s reason is logged, never shown, so a command cannot lend a send credibility; its standard error is redacted like any log line. The server cannot see what a command does with the transaction, including forwarding it to a service, which the README says is the user's to know, and cannot vouch for one fetched at run time (`npx` without a pinned version), which the README says to avoid. A compromised host can edit the policy file and drop the hook, as it can drop any rule.
-
-### Migration
-
-A v2 user with `EVM_PRIVATE_KEY` set starts in prepare-only mode, since a key alone no longer enables signing, and the server prints a one-line stderr notice with both ways forward: add `EVM_SIGNER=env` to keep the key where it is, or run `evm-cli wallet import`, which moves the key into a keystore, stores the password in the keychain and prints the new client config. Either way `standard` applies unless they choose otherwise. Nothing forces the move to a keystore. The migration guide shows the before and after config for each backend.
-
-## Control checks and a preflight hook
-
-The server checks what is readable onchain at the pinned block, the one block every read of a result uses, through the RPC endpoints it already reads. Outside data, such as scam lists, comes from an opt-in local command that runs before `submit` signs (#43).
-
-`inspect` runs the checks on a contract. `prepare` runs them on each contract the transaction calls or hands a permission to (`to`, an approval's spender, a `setApprovalForAll` operator), at most four. Contracts deeper in a simulated call tree are left to `inspect`, and `submit` recomputes the checks at its own block.
-
-| check | reads | flag | `strict` | `standard` | requests |
-|---|---|---|---|---|---|
-| queued changes | per timelock, `CallScheduled` (OpenZeppelin, 90 days) or `QueueTransaction` (Compound, 44 days) logs over a window the result states, then state at the pinned block for what is still pending and when it is ready; relevant means it targets the contract or a controller on its path, or its calldata names the contract | queued change, for a relevant operation only | stop | show | about 2 per timelock |
-| upgraded recently | `Upgraded`, `BeaconUpgraded` and `AdminChanged` logs (a Diamond's `DiamondCut`) of a proxy and its beacon over the 30 days before the pinned block; a new proxy counts as changed, an ERC-1167 clone as not upgradeable | upgraded recently | stop | show | about 5 |
-| who controls it | the ERC-1967 admin slot and `owner()` on the contract and its beacon: a key (no code, or an EIP-7702 delegation), a Safe (m of n, modules counted), a timelock (its minimum delay) or unknown, one hop further for a controller with its own `owner()`, at most four addresses; a zero owner reads as renounced, and roles are not read | weak control: a key, a Safe with threshold 1, a timelock delay under a day, or an unknown controller; the text says which | stop | show | 2 to 8 |
-| any limit hit | over four contracts, over 20 relevant operations on a timelock, the request ceiling, log ranges the budget cannot cover | not fully checked, with the days or contracts covered, never "none found" | stop | show | none |
-| preflight hook | the command's answer | its warning, ranked last | stop, `on_error: warn` too | show, or log only with `EVM_SIGNING_CONFIRM=never` | one process |
-
-`prepare` ranks the flags after its high-risk flags, in table order. `standard` shows three at most plus the hook's warning and a count of the rest, and refuses on none. A policy file sets each flag and the hook's warning to `stop` or `warn`.
-
-Each contract's checks share a ceiling of 50 requests, about 5 to 15 in practice, spent on upgrades first, then control, then queued changes, so a `prepare` spends at most 200. Every request is made at the pinned block, the log window comes from its timestamp rather than the clock, and history comes from logs and headers, not old state, so fixtures replay exactly. `strict` stopping on "not fully checked" needs an RPC that allows wide log ranges (the README lists which).
-
-### An opt-in preflight hook
-
-The policy file can name one `command`, an argument list run without a shell, with `PATH` and the variables the file names as its environment. Without it nothing runs. For a `submit` the server's own checks would allow, the server writes `{chain_id, to, data, value}` to its standard input (`value` a decimal wei string) and reads back a `decision` of `allow`, `warn` or `block` with a `reason`. There is no `url` mode: a service sits behind a command the user picked.
-
-`on_error` (`warn` or `block`) is required and covers a command that fails to start, exits non-zero, passes its 10 second timeout (up to 30 if the file says so), prints over 64 KiB or prints anything but the answer. The hook can only make a send stricter: `allow` lifts no refusal, `warn` adds a flag, `block` refuses. It runs for `submit` only.
+**A hostile or slow preflight command.** The command is trusted code the user chose, and it runs with their rights, so the design limits what it can do to a send, not to the machine. It sees four transaction fields and none of the server's secrets. One that always allows weakens nothing, and one that always blocks denies service but spends nothing. One that hangs is stopped after 10 seconds, along with the processes it started (on Windows, only the command itself), and it runs before the ledger is touched, so it cannot hold up another server's sends. Its reason is cleaned like onchain text, cut to 200 characters and shown as the command's. An `allow`'s reason is ignored, so a command cannot lend a send credibility, and its standard error is discarded.
 
 ## How every result reads
 
-The text content is a short plain-language summary. `structuredContent` carries the data, a `meta` object (chain id, block number and hash, endpoint label, sources) and `truncated` when a list was cut; lists take `limit` and `offset`. Amounts come out as `{raw, decimals, formatted}` and go in as decimal strings, never floats. Token names, ENS records, revert strings and other onchain text are attacker-controlled: control and bidirectional-override characters are stripped, quotes escaped, length capped at 256, and a token symbol always appears next to its checksummed address. Verified source keeps its formatting inside a fenced block with explicit truncation. Errors carry a `code`, a message, the `next` step and whether a retry may help.
+The text content is a short plain-language summary. `structuredContent` carries the data, a `meta` object (chain id, block number and hash, endpoint labels) and `truncated` when a list was cut. Amounts come out as `{raw, decimals, formatted}` and go in as decimal strings, never floats. Token names, ENS records, revert strings and other onchain text are attacker-controlled: control and bidirectional-override characters are stripped, quotes escaped and length capped at 256. Errors carry a `code`, a message, the `next` step and whether a retry may help.
 
-An unknown chain is an error, never a silent switch to mainnet, and ENS names resolve on Ethereum mainnet whatever chain a tool targets. The operator owns the RPC: `EVM_RPC_<chainId>` sets a chain's endpoints with failover, `EVM_CHAINS_FILE` adds chains, and viem's public default is labelled `public`. Tools take a chain id or name, never a URL, endpoints appear only by label (`EVM_RPC_8453#1`), and every result is scrubbed of configured URLs, private keys, mnemonics and `ETHERSCAN_API_KEY`.
+An unknown chain is an error, never a silent switch to mainnet. The operator owns the RPC: `EVM_RPC_<chainId>` sets a chain's endpoints with failover, `EVM_CHAINS_FILE` adds chains, and viem's public default is labelled `public`. Tools take a chain id or name, never a URL, endpoints appear only by label (`EVM_RPC_8453#1`), and every result is scrubbed of configured URLs, private keys, mnemonics and `ETHERSCAN_API_KEY`.
 
-## Versions
+## Dependencies
 
-v3 targets the newest stable release of each dependency, with no deprecated APIs and no known advisories at release. Checked on 2026-12-03:
+v3 runs on Node.js 22 or later. `package.json` has the exact version of each dependency. A weekly workflow fails on an advisory, a deprecated direct dependency or a newer stable MCP specification, and Dependabot opens the upgrade PRs.
 
-| component | v3 targets | latest released | source |
-|---|---|---|---|
-| MCP specification | 2026-07-28, serving 2025-11-25 clients too | 2026-07-28 | [spec releases](https://github.com/modelcontextprotocol/modelcontextprotocol/releases) |
-| `@modelcontextprotocol/server` | 2.4.0 | 2.4.0 (2026-10-23) | [npm](https://www.npmjs.com/package/@modelcontextprotocol/server) |
-| `@modelcontextprotocol/node` (HTTP) | 2.1.2 | 2.1.2 (2026-10-23) | [npm](https://www.npmjs.com/package/@modelcontextprotocol/node) |
-| `@modelcontextprotocol/client` (tests) | 2.4.0 | 2.4.0 (2026-10-23) | [npm](https://www.npmjs.com/package/@modelcontextprotocol/client) |
-| viem | 2.58.8 | 2.58.8 (2026-11-26) | [npm](https://www.npmjs.com/package/viem) |
-| zod | 4.6.7 | 4.6.7 (2026-10-12) | [npm](https://www.npmjs.com/package/zod) |
-| TypeScript | 7.0.2, with explicit `types` and `rootDir` | 7.0.2 (2026-07-08) | [npm](https://www.npmjs.com/package/typescript) |
-| bun and `@types/bun` | 1.4.5 | 1.4.5 (2026-11-19) | [bun releases](https://github.com/oven-sh/bun/releases) |
-| Node.js | 22, 24 and 26 LTS (`engines` `>=22`, dropping end-of-life 18 and 20) | 26.14.0 LTS (2026-11-30) | [nodejs.org](https://nodejs.org/en/about/previous-releases) |
-| `@types/node` | 22.20.7, matching the oldest supported Node | 26.6.11 | [npm](https://www.npmjs.com/package/@types/node) |
-| conventional-changelog | 8.1.3, replacing the deprecated `-cli` package | 8.1.3 | [npm](https://www.npmjs.com/package/conventional-changelog) |
+## Planned
 
-Express leaves with the move to `@modelcontextprotocol/node`, and the deprecated MCP logging capability goes (the server logs to stderr). Once v3 is on `main`, where scheduled jobs run, Dependabot opens upgrade PRs and a weekly workflow fails on an advisory, a deprecated direct dependency or a newer stable MCP specification.
+None of this is in 3.1.1. The release numbers are targets.
 
-## Phases and launch
+### Signers
 
-**Phase 1** lays the contracts down once so phase 2 builds on them: PR checks that replay recorded RPC fixtures, the dependency upgrades above, SDK v2 cherry-picked from PR #40 with its author credited, the viem registry with no fallback, per-chain RPC overrides with failover and redaction, the output contract above including onchain-text handling, and the move from 25 tools to the 3.0 names. It removes the six v2 signing tools, seven prompts, the logging capability and the startup line `bin/cli.js` prints to stdout, which corrupts stdio framing, and nothing on `v3` signs until 3.1 lands confirmation and caps together. `chains`, `read` and `source` are complete after phase 1; the other read tools land as thin versions of the v2 tools they replace, and `prepare` returns its handoff but may report that it did not simulate.
+The server recognises these `EVM_SIGNER` values and refuses them as not yet available:
 
-**Phase 2** deepens the 3.0 tools in the order users need them: `balances` with prices and multi-chain portfolios, `token`, `explain_tx` and `inspect`, which gains the [control checks](#control-checks-and-a-preflight-hook); then `prepare`, which runs them too. `submit` and `sign` with the signer interface, the `keystore`, `env` and `remote` backends, `evm-cli wallet`, the policy presets and confirmation come in 3.1, and the preflight hook last, once `submit` is in. Recorded fixtures cover an upgraded proxy, a Safe owner, a timelock with and without a queued operation of each kind, and a range refusal.
+| `EVM_SIGNER` | where the key lives | target |
+|---|---|---|
+| `ledger` | a Ledger device over USB, whose screen is a second confirmation, never a replacement for the policy | 3.2 |
+| `safe` | an agent key that is a Safe Allowance Module delegate or holds a Roles Modifier role, so the Safe enforces the caps onchain | 3.2 |
+| `adapter:<package>` | a hosted wallet service through an adapter package the user installs, which keeps the provider's SDK out of the core | interface in 3.2, adapters as they come |
+| `session` | an ERC-7579 session key on a smart account or a 7702-delegated EOA, granted through ERC-7715 once it is final | 3.3 |
 
-**Phase 3** is the launch: a migration guide from each v2 tool to its replacement and to the policy file (read-only configs need no change), a README built around install, per-client config and example prompts, the `.mcpb` bundle, and listings in the official MCP registry, Smithery, PulseMCP, Glama, mcp.so and Cursor's directory. README claims come from a new evaluation of user tasks (balances, explanations, sends) run against v2 and v3; the existing one covers contract analysis. The hosted endpoint, address history and advanced tools follow in 3.1.
+`safe` and `session` do not sign the prepared call itself but wrap it (`execTransactionWithRole`, an allowance transfer, a user operation for a bundler), so the interface gains an `execute(prepared)` step, and the policy runs on the inner call before it is wrapped. An adapter package runs in the server process next to every secret, so it is trusted code: the server loads only an exact name and pinned version from the user's own config, never one an agent or tool argument names.
 
-**Releasing 3.0.0.** Publishing goes through the existing tag workflow: an admin tags a commit prepared by `bun run release:prepare`, and a prerelease version goes to npm's `next` dist-tag. That workflow only accepts tags on `main`'s mainline, so `v3`'s copy of it gains one allowance in phase 2: a `3.0.0-rc.N` version may be tagged on `v3`'s mainline and always publishes to `next`. Stable versions still need `main`, and the allowance is removed when `v3` merges. Each rc comes from a `release:prepare` PR into `v3`, and `latest` stays on 2.x for anyone not opting in. When phase 3 is done and a release candidate has been out for a week with no open release-blocking issue, `v3` merges into `main` and `v3.0.0` is tagged on that release PR's merge commit, publishing as `latest`. v2 has no planned release after that; a security fix, if one is needed, ships as a 2.x version under a `legacy` dist-tag (npm rejects semver-like tag names such as `2.x`) through the same kind of allowance.
+### Batched calls and deploys
 
-**Breaking changes and migration.** Every PR that breaks v2 behavior uses a `!` commit type or a `BREAKING CHANGE:` footer, so the changelog collects the list without a separate document to keep in sync. The list as designed:
+`prepare` builds one call at a time. Batched calls (EIP-5792 `wallet_sendCalls`) and contract deploys from bytecode or a Foundry artifact are targeted at 3.2.
 
-- v2's 25 tool names are replaced by the ten above, and three kept prompts are rewritten onto them while seven are removed;
-- the six v2 signing tools are gone, and sending needs `EVM_SIGNER` set over stdio (a key in the environment alone no longer signs), with the `standard` preset, per-asset caps and confirmation unless the user picks another;
-- an unrecognised network is an error instead of mainnet, and chains viem has retired, such as Goerli and Holesky, are no longer listed;
-- text content is a plain-language summary instead of JSON, data moves to `structuredContent`, and amounts are `{raw, decimals, formatted}` out and decimal strings in;
-- errors carry a `code`, the `next` step and whether a retry may help;
-- onchain text is sanitized and capped at 256 characters;
-- HTTP is stateless with no sessions, and a non-loopback `MCP_HOST` stops the server at startup;
-- Node 22 or later is required, and the logging capability is removed.
+### Not scheduled
 
-The migration guide, `docs/migrating-to-v3.md`, is drafted when phase 2 starts so release candidates carry it, and finished in phase 3 from that list. It has a row per v2 tool with the v3 call that replaces it and an example, the new environment variables, a starter policy file, and a client config before and after. The README and the 2.x README link to it.
+- **Contract calls through `submit`.** Signing a call the server cannot describe needs its full effect: a simulation with a call tree, every selector resolved, and delegatecalls limited to known proxies.
+- **A `sign` tool for messages and typed data.** It needs its own rules: listed verifying contracts and sign-in domains, permits counted against the caps, and refusals for raw hashes, Seaport orders, `SafeTx` payloads and EIP-7702 authorizations.
+- **Control checks in `inspect` and `prepare`.** Who controls a contract (a key, a Safe and its threshold, a timelock and its delay), whether it was upgraded in the last 30 days, and what its timelock has queued, each as a flag the policy can stop on. A check that could not cover everything says so and never reads as "none found". A contract can lie about itself, so these make a weak setup easier to notice and do not prove one safe.
+- **Prices and token discovery**, so `balances` can show a whole wallet with USD values.
+- **Address history**, and advanced read tools for storage, logs, calldata decoding and finding the block where a view call's result changed.
+- **A hosted read-only endpoint** for clients that only add remote servers. It needs authentication and an explicit flag for a public address that serves the read-only toolset.
