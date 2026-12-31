@@ -2,6 +2,7 @@
  * A stand-in preflight command for the tests. Usage: preflight-command.mjs <mode> <record> [...]
  * It writes what it was started with to <record> (when not "-"), then answers as <mode> says.
  */
+import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 
 const [mode, record, ...rest] = process.argv.slice(2);
@@ -12,6 +13,10 @@ const answer = (value) => process.stdout.write(typeof value === "string" ? value
 
 if (mode === "hang") {
   note();
+  setInterval(() => {}, 1000);
+} else if (mode === "hang-with-child") {
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30_000)"], { stdio: "ignore" });
+  note({ childPid: child.pid });
   setInterval(() => {}, 1000);
 } else if (mode === "deaf") {
   // Exits without reading its input.
