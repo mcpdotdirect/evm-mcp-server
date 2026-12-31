@@ -140,6 +140,19 @@ describe("signer configuration", () => {
     expect(error.retriable).toBe(false);
   });
 
+  test("EVM_SIGNER_ADDRESS must be the account of the key or mnemonic", () => {
+    const other = "0x2222222222222222222222222222222222222222";
+    for (const source of [{ EVM_PRIVATE_KEY: KEY }, { EVM_MNEMONIC: MNEMONIC }]) {
+      const error = refusal({ EVM_SIGNER: "env", ...source, EVM_SIGNER_ADDRESS: other });
+      expect(error.message).toContain("not for EVM_SIGNER_ADDRESS");
+      expect(`${error.message} ${error.detail} ${error.next}`).not.toContain(Object.values(source)[0] as string);
+    }
+    expect(refusal({ EVM_SIGNER: "env", EVM_PRIVATE_KEY: KEY, EVM_SIGNER_ADDRESS: "0x1234" }).message).toContain("not a valid address");
+    const config = loadSignerConfig({ EVM_SIGNER: "env", EVM_PRIVATE_KEY: KEY, EVM_SIGNER_ADDRESS: KEY_ADDRESS.toLowerCase() });
+    if (config.mode !== "signing") throw new Error("expected a signer");
+    expect(config.signer.address()).toBe(KEY_ADDRESS);
+  });
+
   test("a key and a mnemonic together are ambiguous and refused", () => {
     expect(refusal({ EVM_SIGNER: "env", EVM_PRIVATE_KEY: KEY, EVM_MNEMONIC: MNEMONIC }).next).toContain("not both");
   });

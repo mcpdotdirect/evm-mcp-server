@@ -7,7 +7,7 @@ import type { Policy } from "./policy.js";
 import type { Keychain } from "./keychain.js";
 import { keystoreSigner } from "./keystore-signer.js";
 import { ledgerPath, loadPolicy } from "./policy-config.js";
-import { parseSignerAddress, parseSignerProtocol, parseSignerUrl, remoteSigner } from "./remote.js";
+import { optionalSignerAddress, parseSignerAddress, parseSignerProtocol, parseSignerUrl, remoteSigner } from "./remote.js";
 
 /**
  * Something that can sign a transaction for one account. The account is fixed when the server
@@ -123,9 +123,19 @@ function accountWithKey(env: NodeJS.ProcessEnv): { account: LocalAccount; key: H
   }
 }
 
-/** A local key held in the server's environment: EVM_PRIVATE_KEY, or EVM_MNEMONIC at EVM_ACCOUNT_INDEX. */
+/**
+ * A local key held in the server's environment: EVM_PRIVATE_KEY, or EVM_MNEMONIC at EVM_ACCOUNT_INDEX.
+ * EVM_SIGNER_ADDRESS, when set, must be that key's account.
+ */
 function envSigner(env: NodeJS.ProcessEnv): Signer {
+  const expected = optionalSignerAddress(env.EVM_SIGNER_ADDRESS);
   const local = account(env);
+  if (expected !== undefined && expected !== local.address) {
+    throw invalid(
+      "The key in the environment is not for EVM_SIGNER_ADDRESS",
+      "Set EVM_PRIVATE_KEY, or EVM_MNEMONIC and EVM_ACCOUNT_INDEX, for that account, or correct or remove EVM_SIGNER_ADDRESS",
+    );
+  }
   return {
     backend: "env",
     address: () => local.address,
