@@ -103,6 +103,16 @@ describe("buildProposal", () => {
     expect(symbolOnly.ok && symbolOnly.debits.map((debit) => debit.key)).toEqual([`8453:${TOKEN}`, "8453:native"]);
   });
 
+  test("a refusal over a cap reads as a sentence, for the coin and for a token with no known name", () => {
+    const cap = { perTx: 10n ** 18n, per24h: 10n ** 18n };
+    const caps = { ETH: cap, [`8453:${TOKEN}`]: cap };
+    const refusal = (token?: { address: typeof TOKEN; decimals: number }) =>
+      check({ ...presetPolicy("standard"), caps }, built({ kind: "transfer", amount: 2n * 10n ** BigInt(token?.decimals ?? 18), recipient: TO, token }));
+    // The fee counts against the coin's cap.
+    expect(refusal()).toMatchObject({ reason: "The limit is 1 per transaction for ETH, and this would spend 2.00003276" });
+    expect(refusal({ address: TOKEN, decimals: 6 })).toMatchObject({ reason: "The limit is 1 per transaction for an unnamed token (0x333333...3333), and this would spend 2" });
+  });
+
   test("a call the server cannot classify says so", () => {
     expect(built(undefined)).toMatchObject({ classified: false, recipients: [], spenders: [], movements: [], risks: [] });
   });

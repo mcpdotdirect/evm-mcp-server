@@ -52,10 +52,9 @@ describe("reserving", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.kind).toBe("window");
-    expect(result.reason).toContain("ETH");
-    expect(result.reason).toContain("0.2 per 24 hours");
-    expect(result.reason).toContain("0.19");
-    expect(result.reason).toContain("0.02");
+    expect(result.reason).toBe("The limit is 0.2 per 24 hours for ETH, and 0.19 is already spent, so 0.02 more does not fit");
+    const unnamed = await ledger.reserve([{ ...debit("8453:0x3333333333333333333333333333333333333333", "501"), label: "an unnamed token (0x333333...3333)" }]);
+    expect(unnamed).toMatchObject({ reason: "The limit is 500 per 24 hours for an unnamed token (0x333333...3333), and 0 is already spent, so 501 more does not fit" });
     expect(result.next.length).toBeGreaterThan(0);
     expect(readFileSync(path, "utf8")).toBe(before);
   });
